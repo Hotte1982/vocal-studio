@@ -201,12 +201,16 @@ registerProcessor('vocal-proc',VocalProc);`;
   N.make.connect(N.revF);N.revF.connect(N.conv);N.conv.connect(N.wet);N.wet.connect(N.out);
   N.lim=ctx.createDynamicsCompressor();N.lim.threshold.value=-2;N.lim.knee.value=0;N.lim.ratio.value=20;N.lim.attack.value=0.002;N.lim.release.value=0.1;
   N.out.connect(N.lim);
-  N.clip=ctx.createWaveShaper();{const n=4096,c=new Float32Array(n);for(let i=0;i<n;i++){const x=i/(n-1)*2-1,ax=Math.abs(x);c[i]=Math.sign(x)*(ax<=0.7?ax:0.7+0.29*Math.tanh((ax-0.7)/0.29));}N.clip.curve=c;}
+  N.clip=ctx.createWaveShaper();{const n=4096,c=new Float32Array(n);for(let i=0;i<n;i++){const x=i/(n-1)*2-1,ax=Math.abs(x);c[i]=Math.sign(x)*(ax<=0.65?ax:0.65+0.24*Math.tanh((ax-0.65)/0.24));}N.clip.curve=c;}
   N.lim.connect(N.clip);
   N.clip.connect(N.anOut);
   N.clip.connect(N.mon);N.mon.connect(ctx.destination);
-  N.clip.connect(N.dest);
-  N.recBus=ctx.createGain();N.clip.connect(N.recBus);
+  // Endstufe für Stream und Aufnahme: Stimme + Begleitung gemeinsam begrenzt
+  N.mixC=ctx.createDynamicsCompressor();N.mixC.threshold.value=-3;N.mixC.knee.value=0;N.mixC.ratio.value=20;N.mixC.attack.value=0.002;N.mixC.release.value=0.12;
+  N.final=ctx.createWaveShaper();N.final.curve=N.clip.curve;
+  N.lim.connect(N.mixC);N.mixC.connect(N.final);
+  N.final.connect(N.dest);
+  N.recBus=ctx.createGain();N.final.connect(N.recBus);
   // Song: Playback und Führungston
   N.backG=ctx.createGain();N.backDel=ctx.createDelay(1);routeBack();
   N.synC=ctx.createDynamicsCompressor();N.synC.threshold.value=-14;N.synC.ratio.value=4;N.synG=ctx.createGain();N.synG.gain.value=0.8;N.synG.connect(N.synC);N.synC.connect(N.backG);
@@ -333,7 +337,7 @@ function finishRec(){
   try{N.recBus&&N.recBus.disconnect(r.sp);r.sp.disconnect();r.mute.disconnect();}catch(e){}
   $('recBtn').classList.remove('on');$('recBtn').textContent='● Aufnahme';
   if(!r.len){msg('Die Aufnahme ist leer.');return;}
-  addTake(wavBlob([r.L,r.R],r.len,r.sr),r.len/r.sr,'audio/wav',r.peak);
+  addTake(wavBlob([r.L,r.R],r.len,r.sr),r.len/r.sr,'audio/wav',r.peak,r);
 }
 function wavBlob(chs,len,sr){
   const nc=chs.length,buf=new ArrayBuffer(44+len*nc*2),d=new DataView(buf);
@@ -353,19 +357,28 @@ function wavBlob(chs,len,sr){
   return new Blob([buf],{type:'audio/wav'});
 }
 const fmtT=s=>String(Math.floor(s/60)).padStart(2,'0')+':'+String(Math.floor(s%60)).padStart(2,'0');
-function addTake(blob,sec,type,peak){
+function addTake(blob,sec,type,peak,raw){
   takeNo++;
   const url=URL.createObjectURL(blob),ext=/wav/.test(type)?'wav':/mp4/.test(type)?'m4a':/ogg/.test(type)?'ogg':'webm';
   const d=new Date(),stamp=d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
   const box=$('takes');if(takeNo===1)box.innerHTML='';
   const el=document.createElement('div');el.className='take';
-  el.innerHTML=`<div class="row"><span>Take ${takeNo} · ${fmtT(sec)} · ${stamp} Uhr</span><button>Löschen</button></div><audio controls src="${url}"></audio><a href="${url}" download="Take ${takeNo}.${ext}">Herunterladen</a>`;
+  el.innerHTML=`<div class="row"><span>Take ${takeNo} · ${fmtT(sec)} · ${stamp} Uhr</span><button>Löschen</button></div><audio controls src="${url}"></audio><div class="dl"><span class="mp3">MP3 wird erstellt …</span><a href="${url}" download="Take ${takeNo}.${ext}">WAV (verlustfrei)</a></div>`;
   el.querySelector('button').addEventListener('click',()=>{URL.revokeObjectURL(url);el.remove();});
   el.querySelector('audio').addEventListener('play',()=>{
     if(isIOS&&ctx){stop();msg('Studio pausiert, damit die Aufnahme über den Lautsprecher läuft. Danach einfach wieder „Studio starten“.');}
   });
   if(peak!==undefined&&peak<0.001)msg('Die Aufnahme ist stumm – es kam kein Ton an. Schau beim Singen auf die Anzeigen „Eingang“ und „Ausgang“ links: Bewegen die sich?');
   box.prepend(el);
+  const mp=el.querySelector('.mp3'),no=takeNo;
+  if(!raw){mp.remove();return;}
+  encodeMp3(raw,v=>{mp.textContent='MP3 wird erstellt … '+Math.round(v*100)+' %';}).then(b=>{
+    const u=URL.createObjectURL(b);
+    const a=document.createElement('a');a.href=u;a.download=`Take ${no}.mp3`;a.className='mp3dl';
+    a.textContent=`MP3 herunterladen (320 kbit/s, ${(b.size/1048576).toFixed(1)} MB)`;
+    mp.replaceWith(a);raw.L=raw.R=null;
+    el.querySelector('button').addEventListener('click',()=>URL.revokeObjectURL(u));
+  }).catch(e=>{mp.textContent=e.message||'MP3 konnte nicht erstellt werden – die WAV-Datei geht immer.';});
 }
 
 /* ---------- Tonart erkennen ---------- */
@@ -543,7 +556,7 @@ function ytState(st){
     $('playBtn').textContent='⏸ Pause';
     if(!ctx)msg('Tipp: Erst „Studio starten“, damit dein Mikrofon läuft.');
     const d=yt.player.getDuration();
-    if(d>0&&Math.abs(d-(s.dur||0))>1){s.dur=d;if(!memOnly)DB.put(s).catch(()=>{});}
+    if(d>0&&Math.abs(d-(s.dur||0))>1){s.dur=d;if(!memOnly&&!s.temp)DB.put(s).catch(()=>{});}
   }else if(st!==3){
     play.on=false;$('playBtn').textContent='▶ Abspielen';
     if(N.gG)sp(N.gG.gain,0);
@@ -566,7 +579,7 @@ function routeBack(){
   try{N.backG.disconnect();N.backDel.disconnect();}catch(e){}
   N.backG.connect(ctx.destination);
   N.backDel.delayTime.value=engineMs()/1000;
-  if(S.backOut){N.backG.connect(N.backDel);N.backDel.connect(N.dest);N.backDel.connect(N.recBus);}
+  if(S.backOut){N.backG.connect(N.backDel);N.backDel.connect(N.mixC);}
 }
 function sendSong(){
   const s=curSong(),d={melOn:!!(s&&S.melOn),songStart:play.on&&ctx&&!yt.buf?ctx.currentTime-songPos():-1,syncOff:S.syncOff/1000};
@@ -654,6 +667,8 @@ function selectSong(id){
     $('songInfo').textContent=(s.notes.length?`${s.notes.length} Noten`:'keine Melodie – Korrektur nach Tonart')+` · ${KEYN[s.key]}-${s.scale} · `+(s.dur>1?fmtT(s.dur)+' · ':'')+src;
   }
   karaKey='';
+  $('keepSong').hidden=!(s&&s.temp);
+  if(s&&s.temp)$('songInfo').textContent='Vorübergehend aus der Online-Bibliothek · '+$('songInfo').textContent;
   if(s&&s.yt)ytLoad(s.yt);
   else{$('ytBox').hidden=true;if(yt.ready)try{yt.player.pauseVideo();}catch(e){}}
   melOct=0;
@@ -907,7 +922,7 @@ $('delSongBtn').addEventListener('click',async()=>{
   const b=$('delSongBtn'),s=curSong();if(!s)return;
   if(!b.dataset.arm){b.dataset.arm='1';b.textContent='Wirklich löschen?';setTimeout(()=>{delete b.dataset.arm;b.textContent='Löschen';},3000);return;}
   delete b.dataset.arm;b.textContent='Löschen';
-  if(!memOnly){try{await DB.del(s.id);}catch(e){}}
+  if(!memOnly&&!s.temp){try{await DB.del(s.id);}catch(e){}}
   songs=songs.filter(x=>x!==s);renderSongSel();selectSong('');
 });
 $('playBtn').addEventListener('click',()=>{if(play.on)pauseSong();else playSong();});
@@ -926,7 +941,7 @@ $('backOut').addEventListener('change',e=>{S.backOut=e.target.checked;save();rou
 $('syncOff').addEventListener('input',()=>{
   const s=curSong();if(!s)return;
   s.sync=S.syncOff;clearTimeout(syncTimer);
-  syncTimer=setTimeout(()=>{if(!memOnly)DB.put(s).catch(()=>{});},500);
+  syncTimer=setTimeout(()=>{if(!memOnly&&!s.temp)DB.put(s).catch(()=>{});},500);
 });
 /* ---------- Begleitung aus MIDI (eingebauter Synthesizer) ---------- */
 const syn={next:0,voices:[],noise:null};
@@ -1072,7 +1087,7 @@ lrcUI('sLrcQ','sLrcBtn','sLrcRes',(x,lyr)=>{
   const s=curSong();if(!s)return;
   if(lyr)s.lyr=lyr;else if(x.plainLyrics){s.lyrics=x.plainLyrics;}
   if(!s.dur&&x.duration)s.dur=x.duration;
-  if(!memOnly)DB.put(s).catch(()=>{});
+  if(!memOnly&&!s.temp)DB.put(s).catch(()=>{});
   selectSong(s.id);
 });
 $('sLrcToggle').addEventListener('click',()=>{
@@ -1119,6 +1134,108 @@ $('importFiles').addEventListener('change',async e=>{
   if(memOnly)msg('Die Songs konnten nicht dauerhaft gespeichert werden und sind nach dem Neuladen weg.');
 });
 $('songFind').addEventListener('input',()=>renderSongSel());
+
+/* ---------- MP3-Export (lamejs, 320 kbit/s) ---------- */
+let lameP=null;
+function loadLame(){
+  if(window.lamejs)return Promise.resolve();
+  if(lameP)return lameP;
+  const urls=['https://cdn.jsdelivr.net/npm/lamejs@1.2.1/lame.min.js','https://cdnjs.cloudflare.com/ajax/libs/lamejs/1.2.1/lame.min.js'];
+  lameP=new Promise((res,rej)=>{
+    const tryUrl=i=>{
+      if(i>=urls.length){lameP=null;rej(new Error('Der MP3-Baustein konnte nicht geladen werden. Internetverbindung prüfen.'));return;}
+      const sc=document.createElement('script');sc.src=urls[i];
+      sc.onload=()=>window.lamejs?res():tryUrl(i+1);
+      sc.onerror=()=>tryUrl(i+1);
+      document.head.appendChild(sc);
+    };
+    tryUrl(0);
+  });
+  return lameP;
+}
+async function encodeMp3(take,prog){
+  await loadLame();
+  const enc=new lamejs.Mp3Encoder(2,take.sr,320),out=[],B=1152;
+  const l16=new Int16Array(B),r16=new Int16Array(B);
+  const toI=(v)=>{v=v>1?1:v<-1?-1:v;return v<0?v*0x8000:v*0x7FFF;};
+  let ci=0,pi=0,done=0,n=0;
+  const L=take.L,R=take.R;
+  while(ci<L.length){
+    let k=0;
+    while(k<B&&ci<L.length){
+      const a=L[ci],b=R[ci];
+      const m=Math.min(B-k,a.length-pi);
+      for(let j=0;j<m;j++){l16[k+j]=toI(a[pi+j]);r16[k+j]=toI(b[pi+j]);}
+      k+=m;pi+=m;
+      if(pi>=a.length){ci++;pi=0;}
+    }
+    const buf=enc.encodeBuffer(k<B?l16.subarray(0,k):l16,k<B?r16.subarray(0,k):r16);
+    if(buf.length)out.push(new Uint8Array(buf));
+    done+=k;
+    if(++n%200===0){prog(done/take.len);await new Promise(r=>setTimeout(r,0));}
+  }
+  const end=enc.flush();if(end.length)out.push(new Uint8Array(end));
+  prog(1);
+  return new Blob(out,{type:'audio/mpeg'});
+}
+
+/* ---------- Online-Bibliothek (Karaoke-Dateien im eigenen GitHub-Repo) ---------- */
+const LIB=(()=>{
+  const h=location.hostname,parts=location.pathname.split('/').filter(Boolean);
+  if(/\.github\.io$/i.test(h)&&parts.length)return {owner:h.split('.')[0],repo:parts[0]};
+  return {owner:'Hotte1982',repo:'vocal-studio'};
+})();
+let libList=null;
+async function libLoad(){
+  $('libInfo').textContent='Bibliothek wird geladen …';
+  try{
+    const r=await fetch(`https://api.github.com/repos/${LIB.owner}/${LIB.repo}/contents/songs`);
+    if(r.status===404){libList=[];$('libInfo').textContent='Im Repo gibt es noch keinen Ordner „songs“.';libRender();return;}
+    if(!r.ok)throw new Error('GitHub antwortet nicht ('+r.status+').');
+    const j=await r.json();
+    libList=(Array.isArray(j)?j:[]).filter(f=>f.type==='file'&&/\.(kar|midi?)$/i.test(f.name)).sort((a,b)=>a.name.localeCompare(b.name,'de'));
+    $('libInfo').textContent=libList.length?`${libList.length} Karaoke-Datei${libList.length===1?'':'en'} online`:'Der Ordner „songs“ ist noch leer.';
+    libRender();
+  }catch(e){$('libInfo').textContent=e.message||'Die Bibliothek ist gerade nicht erreichbar.';}
+}
+function libRender(){
+  const q=($('libFind').value||'').trim().toLowerCase();
+  const list=(libList||[]).filter(f=>!q||f.name.toLowerCase().includes(q)).slice(0,200);
+  $('libRes').innerHTML=list.map((f,i)=>`<button class="lrc" data-n="${esc(f.name)}"><b>${esc(f.name.replace(/\.[^.]+$/,'').replace(/[_]+/g,' '))}</b><span>${Math.max(1,Math.round(f.size/1024))} KB · antippen zum Laden</span></button>`).join('');
+  $('libRes').querySelectorAll('button.lrc').forEach(b=>b.addEventListener('click',()=>{
+    const f=libList.find(x=>x.name===b.dataset.n);if(f)libOpen(f.download_url,f.name);
+  }));
+}
+async function libOpen(url,fname){
+  $('libInfo').textContent='Lade '+fname+' …';
+  try{
+    const r=await fetch(url);
+    if(!r.ok)throw new Error('Datei nicht erreichbar ('+r.status+').');
+    const res=parseMidi(await r.arrayBuffer());
+    const mi=pickMelody(res);
+    if(mi<0)throw new Error('In der Datei wurde keine Melodie gefunden.');
+    const s=songFromMidi(res,mi,res.title||fname.replace(/\.[^.]+$/,'').replace(/[_]+/g,' '));
+    s.temp=true;s.src=url;
+    songs=songs.filter(x=>!(x.temp&&x.src===url));
+    songs.push(s);songs.sort((a,b)=>a.name.localeCompare(b.name,'de'));
+    S.song=s.id;renderSongSel();selectSong(s.id);
+    $('libInfo').textContent=`„${s.name}“ geladen – nur vorübergehend. Mit „In meine Songs speichern“ behältst du ihn.`;
+  }catch(e){
+    $('libInfo').textContent=(e instanceof TypeError?'Diese Adresse lässt keinen Zugriff aus dem Browser zu. Direkte Links zu GitHub (raw) funktionieren.':e.message);
+  }
+}
+$('libToggle').addEventListener('click',()=>{const p=$('libPanel');p.hidden=!p.hidden;if(!p.hidden&&!libList)libLoad();});
+$('libReload').addEventListener('click',libLoad);
+$('libFind').addEventListener('input',libRender);
+$('libUrlBtn').addEventListener('click',()=>{const u=$('libUrl').value.trim();if(/^https?:\/\//i.test(u))libOpen(u,decodeURIComponent(u.split('/').pop().split('?')[0])||'Song');});
+$('keepSong').addEventListener('click',async()=>{
+  const s=curSong();if(!s||!s.temp)return;
+  delete s.temp;
+  if(!memOnly){try{await DB.put(s);}catch(e){memOnly=true;}}
+  selectSong(s.id);
+  $('libInfo').textContent=`„${s.name}“ ist jetzt in deinen Songs gespeichert.`;
+});
+$('libRepo').textContent=`github.com/${LIB.owner}/${LIB.repo} → Ordner „songs“`;
 
 loadSongs();
 requestAnimationFrame(loop);
