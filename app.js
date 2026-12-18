@@ -1,4 +1,4 @@
-// Vocal Studio – Bedienung, Audio-Weg, Songs, Aufnahme
+// Vocal Studio – Bedienung, Audio-Weg, Songs, Karaoke, Aufnahme
 {
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -22,6 +22,7 @@ const SL=[
  {id:'syncOff',g:'song',l:'Timing-Versatz',min:-400,max:400,st:10,d:0,f:v=>(v>0?'+':'')+v+' ms'}
 ];
 const PRE={
+ 'Karaoke':{strength:100,speed:10,warmth:40,rough:0,presence:40,comp:55,reverb:25},
  'Natürlich':{strength:55,speed:120,warmth:35,rough:0,presence:25,comp:35,reverb:15},
  'Deutschpop':{strength:85,speed:35,warmth:40,rough:5,presence:40,comp:50,reverb:20},
  'Hard-Tune':{strength:100,speed:0,warmth:30,rough:10,presence:50,comp:60,reverb:12},
@@ -208,6 +209,7 @@ registerProcessor('vocal-proc',VocalProc);`;
   N.recBus=ctx.createGain();N.clip.connect(N.recBus);
   // Song: Playback und Führungston
   N.backG=ctx.createGain();N.backDel=ctx.createDelay(1);routeBack();
+  N.synC=ctx.createDynamicsCompressor();N.synC.threshold.value=-14;N.synC.ratio.value=4;N.synG=ctx.createGain();N.synG.gain.value=0.8;N.synG.connect(N.synC);N.synC.connect(N.backG);
   N.gOsc=ctx.createOscillator();N.gOsc.type='triangle';
   N.gF=ctx.createBiquadFilter();N.gF.type='lowpass';N.gF.frequency.value=1400;
   N.gG=ctx.createGain();N.gG.gain.value=0;
@@ -470,6 +472,7 @@ function loop(){
   if(kd){const left=Math.max(0,Math.ceil((kd.end-now)/1000));$('detectBtn').textContent=`Hört zu … ${left} s`;if(now>kd.end)finishKD();}
   if(play.on){const s=curSong();if(s&&!s.yt&&songPos()>=s.dur){pauseSong();play.pos=0;}if(s&&s.yt&&ctx&&now-yt.lastSync>400){yt.lastSync=now;sendSong();}updTime();}
   guide();
+  karaoke();
   draw();
   requestAnimationFrame(loop);
 }
@@ -612,6 +615,7 @@ async function playSong(){
     const src=ctx.createBufferSource();src.buffer=back.buf;src.connect(N.backG);src.start(t0,play.pos);back.src=src;
   }
   play.startCtx=t0-play.pos;play.on=true;
+  synReset();synTick();
   sendSong();
   $('playBtn').textContent='⏸ Pause';
 }
@@ -625,6 +629,7 @@ function pauseSong(){
     sendSong();return;
   }
   play.pos=Math.max(0,songPos());play.on=false;
+  synReset();
   if(back.src){try{back.src.stop();back.src.disconnect();}catch(e){}back.src=null;}
   if(N.gG)sp(N.gG.gain,0);
   sendSong();
@@ -643,9 +648,10 @@ function selectSong(id){
   if(s){
     S.key=s.key;S.scale=s.scale;S.syncOff=s.sync||0;
     $('lyrics').textContent=s.lyrics||'';$('lyrics').hidden=!s.lyrics;
-    const src=s.yt?'YouTube-Playback (der YouTube-Ton landet nicht in der App-Aufnahme; im Stream holt OBS ihn über Desktop-Audio)':s.backing?'mit Playback':'ohne Playback – nur Führungston';
+    const src=synOn(s)?'Begleitung aus der MIDI-Datei':s.yt?'YouTube-Playback (der YouTube-Ton landet nicht in der App-Aufnahme; im Stream holt OBS ihn über Desktop-Audio)':s.backing?'mit Playback':'ohne Playback – nur Führungston';
     $('songInfo').textContent=(s.notes.length?`${s.notes.length} Noten`:'keine Melodie – Korrektur nach Tonart')+` · ${KEYN[s.key]}-${s.scale} · `+(s.dur>1?fmtT(s.dur)+' · ':'')+src;
   }
+  karaKey='';
   if(s&&s.yt)ytLoad(s.yt);
   else{$('ytBox').hidden=true;if(yt.ready)try{yt.player.pauseVideo();}catch(e){}}
   melOct=0;
@@ -697,7 +703,7 @@ function segment(tr){
   return out;
 }
 
-// Minimaler MIDI-Leser (Standard MIDI File)
+// MIDI-/Karaoke-Leser (.mid, .kar): alle Spuren, Instrumente, Liedtext mit Timing
 function parseMidi(ab){
   const d=new DataView(ab);let p=0;
   const str=n=>{let s='';for(let i=0;i<n;i++)s+=String.fromCharCode(d.getUint8(p++));return s;};
@@ -705,11 +711,12 @@ function parseMidi(ab){
   if(str(4)!=='MThd')throw new Error('Das ist keine MIDI-Datei.');
   const hl=u32();u16();const nt=u16(),div=u16();p=8+hl;
   if(div&0x8000)throw new Error('Dieses MIDI-Zeitformat wird nicht unterstützt.');
-  const tracks=[],tempos=[];
+  const tracks=[],tempos=[],lyr5=[],lyr1=[];
+  const txt=(o,n)=>{const b=new Uint8Array(ab,o,n);try{return new TextDecoder('utf-8',{fatal:true}).decode(b);}catch(e){return new TextDecoder('windows-1252').decode(b);}};
   for(let t=0;t<nt&&p+8<=d.byteLength;t++){
     const id=str(4),len=u32(),end=Math.min(d.byteLength,p+len);
     if(id!=='MTrk'){p=end;continue;}
-    let tick=0,run=0,name='';const ev=[],on={};
+    let tick=0,run=0,name='';const ev=[],on={},prog=new Array(16).fill(0);
     const vlq=()=>{let v=0,b;do{b=d.getUint8(p++);v=v*128+(b&0x7f);}while(b&0x80&&p<end);return v;};
     while(p<end){
       tick+=vlq();
@@ -719,26 +726,68 @@ function parseMidi(ab){
       if(st===0xFF){
         const mt=d.getUint8(p++),ml=vlq();
         if(mt===0x51)tempos.push({tick:tick,us:(d.getUint8(p)<<16)|(d.getUint8(p+1)<<8)|d.getUint8(p+2)});
-        else if(mt===0x03&&!name){for(let i=0;i<ml;i++)name+=String.fromCharCode(d.getUint8(p+i));}
+        else if(mt===0x03&&!name)name=txt(p,ml);
+        else if(mt===0x05)lyr5.push({tick:tick,x:txt(p,ml)});
+        else if(mt===0x01)lyr1.push({tick:tick,x:txt(p,ml)});
         p+=ml;
       }else if(st===0xF0||st===0xF7){p+=vlq();}
       else if(ty===0x90||ty===0x80){
         const k=d.getUint8(p++),v=d.getUint8(p++),key=ch*128+k;
-        if(ty===0x90&&v>0)(on[key]=on[key]||[]).push(tick);
-        else{const a=on[key];if(a&&a.length)ev.push({s:a.shift(),e:tick,m:k,ch:ch});}
-      }else if(ty===0xC0||ty===0xD0)p+=1;
+        if(ty===0x90&&v>0)(on[key]=on[key]||[]).push({tick:tick,v:v});
+        else{const a=on[key];if(a&&a.length){const o=a.shift();ev.push({s:o.tick,e:tick,m:k,ch:ch,v:o.v,pg:prog[ch]});}}
+      }else if(ty===0xC0){prog[ch]=d.getUint8(p);p+=1;}
+      else if(ty===0xD0)p+=1;
       else p+=2;
     }
     p=end;
-    if(ev.length)tracks.push({name:name.trim(),ev:ev});
+    if(ev.length)tracks.push({name:name.replace(/\0/g,'').trim(),ev:ev});
   }
   tempos.sort((a,b)=>a.tick-b.tick);
   const sec=tk=>{let t=0,lt=0,us=500000;for(const x of tempos){if(x.tick>tk)break;t+=(x.tick-lt)*us/div/1e6;lt=x.tick;us=x.us;}return t+(tk-lt)*us/div/1e6;};
-  return tracks.map((tr,i)=>({
-    name:tr.name||('Spur '+(i+1)),
-    drum:tr.ev.every(e=>e.ch===9),
-    notes:monoNotes(tr.ev.map(e=>({s:sec(e.s),e:sec(e.e),m:e.m})))
-  }));
+  const r3=v=>Math.round(v*1000)/1000;
+  // Liedtext: Lyric-Events bevorzugt, sonst Text-Events (.kar), ohne @-Kopfzeilen
+  let raw=lyr5.filter(l=>l.x.trim()).length>3?lyr5:lyr1.filter(l=>!/^@/.test(l.x)&&!/^%/.test(l.x));
+  const syl=raw.map(l=>({t:r3(sec(l.tick)),x:l.x})).sort((a,b)=>a.t-b.t);
+  const out=tracks.map((tr,i)=>{
+    const all=tr.ev.map(e=>({s:r3(sec(e.s)),e:r3(sec(e.e)),m:e.m,ch:e.ch,v:e.v,pg:e.pg})).sort((a,b)=>a.s-b.s);
+    return {name:tr.name||('Spur '+(i+1)),drum:tr.ev.every(e=>e.ch===9),all:all,notes:monoNotes(all.map(n=>({s:n.s,e:n.e,m:n.m})))};
+  });
+  return {tracks:out,lyr:karLines(syl)};
+}
+// Silben in Zeilen aufteilen ("/" oder "\" = neue Zeile, Zeilenumbrüche)
+function karLines(syl){
+  const lines=[];let cur=null;
+  const nl=()=>{if(cur&&cur.s.length)lines.push(cur);cur=null;};
+  for(const s of syl){
+    let x=s.x.replace(/\r\n?/g,'\n');
+    if(/^[\/\\]/.test(x)){nl();x=x.slice(1);}
+    const parts=x.split('\n');
+    parts.forEach((part,i)=>{
+      if(i>0)nl();
+      if(part){if(!cur)cur={t:s.t,s:[]};cur.s.push({t:s.t,x:part});}
+    });
+    if(/\n$/.test(x))nl();
+  }
+  nl();
+  return lines.length?lines:null;
+}
+// Melodie-Spur finden: passt am besten zum Liedtext, sonst Name, sonst die meisten Noten
+function pickMelody(res){
+  const c=res.tracks.map((t,i)=>({t:t,i:i})).filter(o=>!o.t.drum&&o.t.notes.length);
+  if(!c.length)return -1;
+  if(res.lyr){
+    const times=[];res.lyr.forEach(l=>l.s.forEach(s=>times.push(s.t)));
+    let best=null;
+    for(const o of c){
+      const st=o.t.notes.map(n=>n.s);let hit=0,j=0;
+      for(const t of times){while(j<st.length&&st[j]<t-0.08)j++;if(j<st.length&&Math.abs(st[j]-t)<=0.08)hit++;}
+      if(!best||hit>best.h)best={h:hit,i:o.i};
+    }
+    if(best&&best.h>=Math.min(10,times.length*0.3))return best.i;
+  }
+  const nm=c.find(o=>/melod|vocal|voice|gesang|stimme|lead|singer|melodie/i.test(o.t.name));
+  if(nm)return nm.i;
+  return c.reduce((a,o)=>o.t.notes.length>a.t.notes.length?o:a).i;
 }
 function monoNotes(ns){
   ns.sort((a,b)=>a.s-b.s||b.m-a.m);
@@ -788,7 +837,7 @@ $('nsYt').addEventListener('input',()=>{
   canSave();
 });
 $('addSongBtn').addEventListener('click',()=>{
-  draft={notes:[],midi:null,back:null,busy:false};
+  draft={notes:[],midi:null,melIdx:-1,lyr:null,back:null,busy:false};
   ['nsName','nsLyrics','nsYt'].forEach(i=>$(i).value='');
   $('nsMel').value='';$('nsBack').value='';$('nsTrack').hidden=true;
   nsProg(0);nsInfo('Noch keine Melodie geladen.');drawPrev();$('nsSave').disabled=true;
@@ -799,16 +848,17 @@ $('nsMel').addEventListener('change',async e=>{
   const f=e.target.files&&e.target.files[0];if(!f||!draft)return;
   if(!$('nsName').value)$('nsName').value=f.name.replace(/\.[^.]+$/,'').replace(/[_]+/g,' ');
   $('nsTrack').hidden=true;$('nsSave').disabled=true;nsProg(0);
-  if(/\.midi?$/i.test(f.name)||/midi/i.test(f.type)){
+  if(/\.(midi?|kar)$/i.test(f.name)||/midi/i.test(f.type)){
     try{
-      const tr=parseMidi(await f.arrayBuffer()).filter(t=>!t.drum&&t.notes.length);
-      if(!tr.length)throw new Error('In der MIDI-Datei wurde keine Melodie-Spur gefunden.');
-      draft.midi=tr;
-      let bi=0;tr.forEach((t,i)=>{if(t.notes.length>tr[bi].notes.length)bi=i;});
-      $('nsTrack').innerHTML=tr.map((t,i)=>`<option value="${i}">${esc(t.name)} · ${t.notes.length} Noten</option>`).join('');
-      $('nsTrack').value=bi;$('nsTrack').hidden=tr.length<2;
-      nsProg(1);setDraft(tr[bi].notes);
-      if(tr.length>1)nsInfo($('nsInfo').textContent+' · Falsche Spur? Oben die Melodie-Spur wählen.');
+      const res=parseMidi(await f.arrayBuffer());
+      const mi=pickMelody(res);
+      if(mi<0)throw new Error('In der MIDI-Datei wurde keine Melodie-Spur gefunden.');
+      draft.midi=res;draft.melIdx=mi;draft.lyr=res.lyr;
+      const opts=res.tracks.map((t,i)=>({t:t,i:i})).filter(o=>!o.t.drum&&o.t.notes.length);
+      $('nsTrack').innerHTML=opts.map(o=>`<option value="${o.i}">${esc(o.t.name)} · ${o.t.notes.length} Noten</option>`).join('');
+      $('nsTrack').value=mi;$('nsTrack').hidden=opts.length<2;
+      nsProg(1);setDraft(res.tracks[mi].notes);
+      nsInfo($('nsInfo').textContent+(res.lyr?` · Liedtext mit Timing (${res.lyr.length} Zeilen)`:'')+' · Begleitung spielt die App selbst'+(opts.length>1?' · Falsche Melodie-Spur? Oben auswählen.':''));
     }catch(err){nsInfo(err.message);}
   }else{
     draft.busy=true;canSave();
@@ -822,7 +872,7 @@ $('nsMel').addEventListener('change',async e=>{
     if(draft){draft.busy=false;canSave();}
   }
 });
-$('nsTrack').addEventListener('change',e=>{if(draft&&draft.midi)setDraft(draft.midi[+e.target.value].notes);});
+$('nsTrack').addEventListener('change',e=>{if(draft&&draft.midi){draft.melIdx=+e.target.value;setDraft(draft.midi.tracks[draft.melIdx].notes);}});
 $('nsBack').addEventListener('change',e=>{if(draft){draft.back=e.target.files&&e.target.files[0]||null;canSave();}});
 $('nsSave').addEventListener('click',async()=>{
   if(!draft)return;
@@ -831,12 +881,18 @@ $('nsSave').addEventListener('click',async()=>{
   if(!draft.notes.length){draft.key=S.key;draft.scale=S.scale;}
   const name=$('nsName').value.trim()||'Mein Song';
   let dur=draft.notes.length?draft.notes[draft.notes.length-1].e+1:0;
+  let midiBack=null;
+  if(draft.midi){
+    midiBack=[];draft.midi.tracks.forEach((t,i)=>{if(i!==draft.melIdx)midiBack.push(...t.all);});
+    midiBack.sort((a,b)=>a.s-b.s);
+    for(const n of midiBack)dur=Math.max(dur,n.e+1);
+  }
   if(draft.back){
     nsInfo('Playback wird geprüft …');
     try{const b=await decodeFile(draft.back);dur=Math.max(dur,b.duration);}
     catch(e){nsInfo('Die Playback-Datei kann nicht gelesen werden. Versuch es mit MP3 oder WAV.');return;}
   }
-  const s={id:'s'+Date.now().toString(36),name:name,notes:draft.notes,key:draft.key,scale:draft.scale,lyrics:$('nsLyrics').value.trim(),backing:draft.back||null,yt:ytv||null,dur:dur,sync:0};
+  const s={id:'s'+Date.now().toString(36),name:name,notes:draft.notes,key:draft.key,scale:draft.scale,lyrics:$('nsLyrics').value.trim(),backing:draft.back||null,yt:ytv||null,dur:dur,sync:0,lyr:draft.lyr||null,midiBack:midiBack&&midiBack.length?midiBack:null};
   if(!memOnly){try{await DB.put(s);}catch(e){memOnly=true;}}
   if(memOnly)msg('Der Song konnte nicht dauerhaft gespeichert werden und ist nach dem Neuladen weg.');
   songs.push(s);songs.sort((a,b)=>a.name.localeCompare(b.name,'de'));
@@ -869,6 +925,89 @@ $('syncOff').addEventListener('input',()=>{
   s.sync=S.syncOff;clearTimeout(syncTimer);
   syncTimer=setTimeout(()=>{if(!memOnly)DB.put(s).catch(()=>{});},500);
 });
+/* ---------- Begleitung aus MIDI (eingebauter Synthesizer) ---------- */
+const syn={next:0,voices:[],noise:null};
+const synOn=s=>!!(s&&s.midiBack&&s.midiBack.length&&!s.backing&&!s.yt);
+function synReset(){
+  for(const v of syn.voices){try{v.o.stop();}catch(e){}}
+  syn.voices=[];
+  const s=curSong();syn.next=0;
+  if(synOn(s)){const p=songPos(),a=s.midiBack;while(syn.next<a.length&&a[syn.next].e<p)syn.next++;}
+}
+function noiseBuf(){
+  if(syn.noise&&syn.noise.sampleRate===ctx.sampleRate)return syn.noise;
+  const b=ctx.createBuffer(1,ctx.sampleRate,ctx.sampleRate),d=b.getChannelData(0);
+  for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+  return syn.noise=b;
+}
+const INSTR=[ // [Wellenform, Anschlag, Abklingen, Halten, Filter, Lautstärke] nach GM-Familie
+  ['triangle',0.004,0.5,0.25,4000,0.16],['sine',0.002,0.35,0.1,5000,0.14],['square',0.01,0.1,0.75,2000,0.06],['sawtooth',0.003,0.25,0.2,2600,0.08],
+  ['triangle',0.004,0.2,0.8,900,0.26],['sawtooth',0.08,0.3,0.85,1800,0.06],['sawtooth',0.06,0.3,0.85,1600,0.06],['sawtooth',0.02,0.2,0.8,2200,0.07],
+  ['square',0.02,0.2,0.8,2400,0.06],['square',0.03,0.2,0.8,1800,0.06],['sawtooth',0.01,0.2,0.7,3000,0.06],['sawtooth',0.2,0.4,0.8,1200,0.05],
+  ['sawtooth',0.05,0.4,0.6,2000,0.05],['triangle',0.003,0.4,0.2,3000,0.12],['sine',0.002,0.3,0.1,4000,0.12],['triangle',0.01,0.3,0.4,2000,0.08]
+];
+function synVoice(n,t0,t1){
+  const now=ctx.currentTime,T0=Math.max(t0,now+0.005),vel=(n.v||90)/127;
+  if(n.ch===9){synDrum(n.m,T0,vel);return;}
+  if(syn.voices.length>110)return;
+  const [type,att,dec,sus,cut,gain]=INSTR[Math.min(15,(n.pg||0)>>3)];
+  const o=ctx.createOscillator(),fl=ctx.createBiquadFilter(),g=ctx.createGain();
+  o.type=type;o.frequency.value=440*Math.pow(2,(n.m-69)/12);
+  fl.type='lowpass';fl.frequency.value=cut;
+  const pk=gain*vel,end=Math.max(t1,T0+0.04);
+  g.gain.setValueAtTime(0,T0);g.gain.linearRampToValueAtTime(pk,T0+att);
+  g.gain.setTargetAtTime(pk*sus,T0+att,dec/3);g.gain.setTargetAtTime(0,end,0.03);
+  o.connect(fl);fl.connect(g);g.connect(N.synG);
+  o.start(T0);o.stop(end+0.2);
+  syn.voices.push({o:o,end:end+0.2});
+}
+function synDrum(m,t,vel){
+  const g=ctx.createGain();g.connect(N.synG);
+  if(m===35||m===36){
+    const o=ctx.createOscillator();o.frequency.setValueAtTime(150,t);o.frequency.exponentialRampToValueAtTime(45,t+0.12);
+    g.gain.setValueAtTime(0.55*vel,t);g.gain.exponentialRampToValueAtTime(0.001,t+0.3);
+    o.connect(g);o.start(t);o.stop(t+0.32);syn.voices.push({o:o,end:t+0.32});return;
+  }
+  const src=ctx.createBufferSource(),f=ctx.createBiquadFilter();src.buffer=noiseBuf();
+  let dur=0.2,lvl=0.2;
+  if(m===37||m===38||m===39||m===40){f.type='bandpass';f.frequency.value=1800;f.Q.value=0.7;dur=0.18;lvl=0.4;}
+  else if(m===42||m===44){f.type='highpass';f.frequency.value=7500;dur=0.05;lvl=0.14;}
+  else if(m===46||(m>=49&&m<=59)){f.type='highpass';f.frequency.value=6500;dur=0.45;lvl=0.12;}
+  else{f.type='bandpass';f.frequency.value=300+(m%12)*70;f.Q.value=1.2;dur=0.22;lvl=0.25;}
+  g.gain.setValueAtTime(lvl*vel,t);g.gain.exponentialRampToValueAtTime(0.001,t+dur);
+  src.connect(f);f.connect(g);src.start(t,Math.random()*0.5);src.stop(t+dur+0.02);
+  syn.voices.push({o:src,end:t+dur+0.02});
+}
+function synTick(){
+  const s=curSong();
+  if(!ctx||!play.on||!synOn(s)||!N.synG)return;
+  const pos=songPos(),until=pos+0.4,a=s.midiBack;
+  while(syn.next<a.length&&a[syn.next].s<until){
+    const n=a[syn.next++];
+    if(n.e<pos)continue;
+    synVoice(n,play.startCtx+n.s,play.startCtx+n.e);
+  }
+  const now=ctx.currentTime;syn.voices=syn.voices.filter(v=>v.end>now);
+}
+setInterval(synTick,60);
+
+/* ---------- Mitlaufender Liedtext ---------- */
+let karaKey='';
+function karaoke(){
+  const s=curSong(),box=$('kara');
+  if(!s||!s.lyr){if(!box.hidden)box.hidden=true;return;}
+  box.hidden=false;
+  const p=songPos()+0.05,L=s.lyr;
+  let li=-1;for(let i=0;i<L.length;i++){if(L[i].t<=p+0.6)li=i;else break;}
+  const cur=L[Math.max(0,li)],nxt=L[Math.max(0,li)+1];
+  let si=0;if(li>=0)for(const x of cur.s){if(x.t<=p)si++;}
+  const key=li+':'+si;
+  if(key===karaKey)return;
+  karaKey=key;
+  $('karaNow').innerHTML=li<0?'<span class="wait">♪ ♪ ♪</span>':cur.s.map((x,i)=>`<span class="${i<si?'sung':''}">${esc(x.x)}</span>`).join('');
+  $('karaNext').textContent=li<0?cur.s.map(x=>x.x).join(''):nxt?nxt.s.map(x=>x.x).join(''):'';
+}
+
 loadSongs();
 requestAnimationFrame(loop);
 }
