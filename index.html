@@ -252,6 +252,7 @@ class PitchCore{
     let T=Math.round(h.T);if(T<16)T=16;if(T>this.Tmax)T=this.Tmax;
     if(this.anaMark>tgt+T||tgt-this.anaMark>3*T)this.anaMark=tgt;
     while(this.anaMark+T*0.5<tgt)this.anaMark+=T;
+    if(this.anaMark>this.pos-T)this.anaMark=this.pos-T;
     const a=Math.round(this.anaMark);
     const M=this.M,inB=this.inBuf,acc=this.acc,ws=this.ws,w0=Math.PI/T;
     for(let k=-T+1;k<T;k++){
