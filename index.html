@@ -47,7 +47,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:16px
 #msg:empty{display:none}
 </style>
 <header>
-  <div class="brand"><h1>Vocal Studio</h1><span>Live-Tonkorrektur für Stream und Aufnahme · 1.4</span></div>
+  <div class="brand"><h1>Vocal Studio</h1><span>Live-Tonkorrektur für Stream und Aufnahme · 1.5</span></div>
   <div id="status">Aus</div>
   <button id="startBtn" class="primary">Studio starten</button>
   <button id="recBtn" disabled>● Aufnahme</button>
@@ -56,10 +56,10 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:16px
 </header>
 
 <style>
-main{display:grid;gap:16px;padding:16px;max-width:1400px;margin:auto;grid-template-columns:minmax(0,340px) minmax(0,1fr);grid-template-areas:"sig pitch" "sig song" "takes pro";align-items:start}
+main{display:grid;gap:16px;padding:16px;max-width:1400px;margin:auto;grid-template-columns:minmax(0,340px) minmax(0,1fr);align-items:start}
+.col{display:flex;flex-direction:column;gap:16px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px;display:flex;flex-direction:column;gap:12px}
-.sig{grid-area:sig}.pitch{grid-area:pitch}.pro{grid-area:pro}.takes{grid-area:takes}.song{grid-area:song}
-@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);grid-template-areas:"pitch" "song" "pro" "sig" "takes"}}
+@media(max-width:900px){main{display:flex;flex-direction:column}.col{display:contents}.pitch{order:1}.song{order:2}.pro{order:3}.sig{order:4}.takes{order:5}}
 label.f{display:flex;flex-direction:column;gap:6px;font-weight:600}
 .row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-weight:600}
 .sep{border-top:1px solid var(--line);margin:4px 0}
@@ -80,6 +80,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .ml{display:flex;justify-content:space-between;font-size:13px;color:var(--mute)}
 </style>
 <main>
+<div class="col">
 <section class="card sig">
   <h2>Signalweg</h2>
   <label class="f">Mikrofon<select id="inDev"><option value="">Standard-Mikrofon</option></select></label>
@@ -111,6 +112,13 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
   <div><div class="ml"><span>Ausgang</span><span id="outDb">–</span></div><div class="meter"><i id="outM"></i></div></div>
   <p class="hint" id="lat"></p>
 </section>
+<section class="card takes">
+  <h2>Takes</h2>
+  <div id="takes"><p class="hint">Noch keine Aufnahmen. Starte das Studio und drück auf „Aufnahme“.</p></div>
+</section>
+</div>
+<div class="col">
+
 
 <style>
 .pitch{background:linear-gradient(135deg,#3b2416,#1f1b1a 60%);border-color:#4a3020}
@@ -120,6 +128,11 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .mid{font-size:36px;font-weight:800;line-height:1.1;color:var(--acc)}
 .ph .sub{color:#d9cfc6;font-variant-numeric:tabular-nums;font-weight:600}
 #graph{width:100%;height:230px;display:block;border-radius:12px;background:rgba(0,0,0,.25)}
+.kara{text-align:center;padding:6px 4px 2px}
+#karaNow{font-size:clamp(22px,4.5vw,34px);font-weight:800;line-height:1.25;color:#f4ece4;min-height:1.25em}
+#karaNow .sung{color:var(--acc)}
+#karaNow .wait{color:#e0b48f;letter-spacing:6px}
+#karaNext{font-size:clamp(16px,3vw,22px);color:#bfae9f;font-weight:600;min-height:1.3em}
 </style>
 <section class="card pitch">
   <div class="ph">
@@ -127,6 +140,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
     <div><small>Ziel</small><div class="mid" id="tnote">–</div><div class="sub" id="corr">Korrektur –</div></div>
   </div>
   <canvas id="graph" aria-label="Tonhöhen-Verlauf: weiß gesungen, orange korrigiert"></canvas>
+  <div class="kara" id="kara" hidden><div id="karaNow"></div><div id="karaNext"></div></div>
   <p class="hint">Weiß: was du singst · Orange: was rausgeht · Türkis: Song-Melodie · helle Linien: Töne der Tonart</p>
 </section>
 
@@ -177,7 +191,7 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
     <label class="f">Name<input id="nsName" type="text" placeholder="z. B. In der Vogellake 2026" autocomplete="off"></label>
     <label class="f">YouTube-Link (Karaoke-Video, optional)<input id="nsYt" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off"></label>
     <p class="hint">Das Video läuft als Playback direkt in der App. Ohne Melodie-Datei korrigiert die App nach der Tonart.</p>
-    <label class="f">Melodie (optional): Gesangsspur (MP3, WAV, M4A) oder MIDI-Datei<input id="nsMel" type="file" accept="audio/*,.mid,.midi,audio/midi"></label>
+    <label class="f">Melodie (optional): Karaoke-Datei (.kar), MIDI-Datei oder Gesangsspur (MP3, WAV, M4A)<input id="nsMel" type="file" accept="audio/*,.mid,.midi,.kar,audio/midi"></label>
     <p class="hint">Am besten die reine Gesangsspur nehmen, zum Beispiel den Vocals-Stem aus Suno. Aus dem fertigen Mix mit Musik lässt sich die Melodie nicht zuverlässig auslesen.</p>
     <select id="nsTrack" hidden aria-label="MIDI-Spur mit der Melodie"></select>
     <div class="meter"><i id="nsProg"></i></div>
@@ -216,14 +230,12 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .take a{color:var(--acc);font-weight:700}
 .take button{min-height:36px;padding:4px 12px;font-size:13px}
 </style>
-<section class="card takes">
-  <h2>Takes</h2>
-  <div id="takes"><p class="hint">Noch keine Aufnahmen. Starte das Studio und drück auf „Aufnahme“.</p></div>
-</section>
+
+</div>
 </main>
 
-<script src="pitchcore.js"></script>
+<script src="pitchcore.js?v=1.5"></script>
 
-<script src="app.js"></script>
+<script src="app.js?v=1.5"></script>
 </body>
 </html>
