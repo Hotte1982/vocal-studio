@@ -418,7 +418,7 @@ function draw(){
   if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);}
   g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
   const s=curSong(),now=performance.now(),span=6000,nowX=s?w*0.6:w,k=(nowX-40)/span,x=t=>nowX+(t-now)*k;
-  const p0=s?songPos():0,perf=p=>now+(p-p0)*1000;
+  const p0=s?songPos()-S.syncOff/1000:0,perf=p=>now+(p-p0)*1000;
   const vs=pts.filter(p=>!isNaN(p.raw)).slice(-60);
   let vis=[];
   if(s){const a=p0-span/1000,b=p0+(w-nowX)/k/1000;vis=s.notes.filter(n=>n.e>a&&n.s<b);}
@@ -577,7 +577,7 @@ function sendSong(){
 function guide(){
   if(!ctx||!N.gOsc)return;
   const s=curSong();
-  const n=s&&play.on&&S.guideOn?melAtMain(s.notes,songPos()):null;
+  const n=s&&play.on&&S.guideOn?melAtMain(s.notes,songPos()-S.syncOff/1000):null;
   if(n==null){if(N.gG.gain.value>0.0001)sp(N.gG.gain,0);return;}
   N.gOsc.frequency.setTargetAtTime(440*Math.pow(2,(n+melOct-69)/12),ctx.currentTime,0.008);
   N.gG.gain.setTargetAtTime(S.guideVol/100*0.25,ctx.currentTime,0.02);
@@ -636,7 +636,9 @@ function pauseSong(){
   $('playBtn').textContent='▶ Abspielen';
 }
 function renderSongSel(){
-  $('songSel').innerHTML='<option value="">Kein Song – freies Singen</option>'+songs.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
+  const q=($('songFind').value||'').trim().toLowerCase();
+  const list=q?songs.filter(s=>s.id===S.song||s.name.toLowerCase().includes(q)):songs;
+  $('songSel').innerHTML='<option value="">Kein Song – freies Singen</option>'+list.map(s=>`<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
   $('songSel').value=curSong()?S.song:'';
 }
 function selectSong(id){
@@ -752,7 +754,8 @@ function parseMidi(ab){
     const all=tr.ev.map(e=>({s:r3(sec(e.s)),e:r3(sec(e.e)),m:e.m,ch:e.ch,v:e.v,pg:e.pg})).sort((a,b)=>a.s-b.s);
     return {name:tr.name||('Spur '+(i+1)),drum:tr.ev.every(e=>e.ch===9),all:all,notes:monoNotes(all.map(n=>({s:n.s,e:n.e,m:n.m})))};
   });
-  return {tracks:out,lyr:karLines(syl)};
+  const title=lyr1.filter(l=>/^@T/.test(l.x)).map(l=>l.x.slice(2).trim()).filter(Boolean).slice(0,2).join(' – ');
+  return {tracks:out,lyr:karLines(syl),title:title};
 }
 // Silben in Zeilen aufteilen ("/" oder "\" = neue Zeile, Zeilenumbrüche)
 function karLines(syl){
@@ -838,7 +841,7 @@ $('nsYt').addEventListener('input',()=>{
 });
 $('addSongBtn').addEventListener('click',()=>{
   draft={notes:[],midi:null,melIdx:-1,lyr:null,back:null,busy:false};
-  ['nsName','nsLyrics','nsYt'].forEach(i=>$(i).value='');
+  ['nsName','nsLyrics','nsYt','nsLrcQ'].forEach(i=>$(i).value='');$('nsLrcRes').innerHTML='';
   $('nsMel').value='';$('nsBack').value='';$('nsTrack').hidden=true;
   nsProg(0);nsInfo('Noch keine Melodie geladen.');drawPrev();$('nsSave').disabled=true;
   $('addPanel').hidden=false;$('addPanel').scrollIntoView({behavior:'smooth',block:'start'});
@@ -997,7 +1000,7 @@ function karaoke(){
   const s=curSong(),box=$('kara');
   if(!s||!s.lyr){if(!box.hidden)box.hidden=true;return;}
   box.hidden=false;
-  const p=songPos()+0.05,L=s.lyr;
+  const p=songPos()-S.syncOff/1000+0.05,L=s.lyr;
   let li=-1;for(let i=0;i<L.length;i++){if(L[i].t<=p+0.6)li=i;else break;}
   const cur=L[Math.max(0,li)],nxt=L[Math.max(0,li)+1];
   let si=0;if(li>=0)for(const x of cur.s){if(x.t<=p)si++;}
@@ -1007,6 +1010,115 @@ function karaoke(){
   $('karaNow').innerHTML=li<0?'<span class="wait">♪ ♪ ♪</span>':cur.s.map((x,i)=>`<span class="${i<si?'sung':''}">${esc(x.x)}</span>`).join('');
   $('karaNext').textContent=li<0?cur.s.map(x=>x.x).join(''):nxt?nxt.s.map(x=>x.x).join(''):'';
 }
+
+/* ---------- Liedtext-Suche (LRCLIB, freie Liedtext-Datenbank mit Timing) ---------- */
+function parseLRC(txt){
+  const rows=[];
+  for(const row of String(txt||'').split(/\r?\n/)){
+    const tags=[...row.matchAll(/\[(\d+):(\d+(?:[.:]\d+)?)\]/g)];
+    if(!tags.length)continue;
+    const text=row.replace(/\[[^\]]*\]/g,'').trim();
+    for(const t of tags)rows.push({t:+t[1]*60+parseFloat(t[2].replace(':','.')),x:text});
+  }
+  rows.sort((a,b)=>a.t-b.t);
+  const out=[];
+  rows.forEach((r,i)=>{
+    if(!r.x)return;
+    const next=rows[i+1]?rows[i+1].t:r.t+5;
+    const words=r.x.match(/\S+\s*/g)||[r.x];
+    const total=words.reduce((a,w)=>a+w.length,0);
+    const span=Math.max(0.6,Math.min(next-r.t-0.15,total*0.1));
+    let acc=0;
+    out.push({t:Math.round(r.t*1000)/1000,s:words.map(w=>{const t=r.t+span*acc/total;acc+=w.length;return {t:Math.round(t*1000)/1000,x:w};})});
+  });
+  return out.length?out:null;
+}
+async function lrcSearch(q){
+  const url='https://lrclib.net/api/search?q='+encodeURIComponent(q);
+  let r;
+  try{r=await fetch(url,{headers:{'Lrclib-Client':'VocalStudio/1.6 (https://hotte1982.github.io/vocal-studio/)'}});}
+  catch(e){r=await fetch(url);}
+  if(r.status===429)throw new Error('Zu viele Suchen hintereinander – kurz warten und nochmal versuchen.');
+  if(!r.ok)throw new Error('Die Liedtext-Suche antwortet gerade nicht ('+r.status+').');
+  const j=await r.json();
+  return (Array.isArray(j)?j:[]).filter(x=>x&&(x.syncedLyrics||x.plainLyrics));
+}
+function lrcUI(inp,btn,box,onPick){
+  const run=async()=>{
+    const q=($(inp).value.trim()||(inp==='nsLrcQ'?$('nsName').value.trim():''));if(!q)return;
+    $(box).innerHTML='<p class="hint">Suche läuft …</p>';
+    try{
+      const res=(await lrcSearch(q)).sort((a,b)=>(b.syncedLyrics?1:0)-(a.syncedLyrics?1:0)).slice(0,12);
+      if(!res.length){$(box).innerHTML='<p class="hint">Nichts gefunden. Versuch „Interpret Titel“.</p>';return;}
+      $(box).innerHTML=res.map((x,i)=>`<button class="lrc" data-i="${i}"><b>${esc(x.trackName||x.name||'?')}</b><span>${esc(x.artistName||'')}${x.duration?' · '+fmtT(x.duration):''} · ${x.syncedLyrics?'mit Timing':'ohne Timing'}</span></button>`).join('')+'<p class="hint">Liedtexte von lrclib.net</p>';
+      $(box).querySelectorAll('button.lrc').forEach(b=>b.addEventListener('click',()=>{
+        const x=res[+b.dataset.i];
+        const lyr=x.syncedLyrics?parseLRC(x.syncedLyrics):null;
+        onPick(x,lyr);
+        $(box).innerHTML=`<p class="hint">Gewählt: ${esc(x.artistName||'')} – ${esc(x.trackName||'')}${lyr?' · Text läuft im Takt mit':' · nur Text ohne Timing'}</p>`;
+      }));
+    }catch(err){$(box).innerHTML=`<p class="hint">${esc(err.message||'Die Liedtext-Suche ist gerade nicht erreichbar.')}</p>`;}
+  };
+  $(btn).addEventListener('click',run);
+  $(inp).addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();run();}});
+}
+lrcUI('nsLrcQ','nsLrcBtn','nsLrcRes',(x,lyr)=>{
+  if(!draft)return;
+  if(lyr)draft.lyr=lyr;
+  if(!lyr&&x.plainLyrics&&!$('nsLyrics').value)$('nsLyrics').value=x.plainLyrics;
+  if(!$('nsName').value)$('nsName').value=(x.artistName?x.artistName+' – ':'')+(x.trackName||'');
+});
+lrcUI('sLrcQ','sLrcBtn','sLrcRes',(x,lyr)=>{
+  const s=curSong();if(!s)return;
+  if(lyr)s.lyr=lyr;else if(x.plainLyrics){s.lyrics=x.plainLyrics;}
+  if(!s.dur&&x.duration)s.dur=x.duration;
+  if(!memOnly)DB.put(s).catch(()=>{});
+  selectSong(s.id);
+});
+$('sLrcToggle').addEventListener('click',()=>{
+  const p=$('sLrc');p.hidden=!p.hidden;
+  const s=curSong();if(!p.hidden&&s&&!$('sLrcQ').value)$('sLrcQ').value=s.name;
+});
+$('nsYtFind').addEventListener('click',()=>{
+  const q=($('nsName').value.trim()||'')+' karaoke';
+  window.open('https://www.youtube.com/results?search_query='+encodeURIComponent(q),'_blank','noopener');
+});
+
+/* ---------- Sammel-Import von Karaoke-Dateien ---------- */
+function songFromMidi(res,mi,name){
+  const notes=mi>=0?res.tracks[mi].notes:[];
+  const k=notes.length?keyOfNotes(notes):{k:S.key,s:S.scale};
+  const back=[];res.tracks.forEach((t,i)=>{if(i!==mi)back.push(...t.all);});
+  back.sort((a,b)=>a.s-b.s);
+  let dur=notes.length?notes[notes.length-1].e+1:0;
+  for(const n of back)dur=Math.max(dur,n.e+1);
+  return {id:'s'+Date.now().toString(36)+Math.random().toString(36).slice(2,6),name:name,notes:notes,key:k.k,scale:k.s,lyrics:'',backing:null,yt:null,dur:dur,sync:0,lyr:res.lyr||null,midiBack:back.length?back:null};
+}
+$('importBtn').addEventListener('click',()=>$('importFiles').click());
+$('importFiles').addEventListener('change',async e=>{
+  const files=[...(e.target.files||[])];e.target.value='';
+  if(!files.length)return;
+  let ok=0,bad=[];
+  for(let i=0;i<files.length;i++){
+    const f=files[i];
+    $('importInfo').textContent=`Importiere ${i+1} von ${files.length}: ${f.name}`;
+    try{
+      const res=parseMidi(await f.arrayBuffer());
+      const mi=pickMelody(res);
+      if(mi<0)throw new Error('keine Melodie');
+      const name=res.title||f.name.replace(/\.[^.]+$/,'').replace(/[_]+/g,' ');
+      const s=songFromMidi(res,mi,name);
+      if(!memOnly){try{await DB.put(s);}catch(err){memOnly=true;}}
+      songs.push(s);ok++;
+    }catch(err){bad.push(f.name);}
+    await new Promise(r=>setTimeout(r,0));
+  }
+  songs.sort((a,b)=>a.name.localeCompare(b.name,'de'));
+  renderSongSel();
+  $('importInfo').textContent=`${ok} Song${ok===1?'':'s'} importiert.`+(bad.length?` Nicht lesbar: ${bad.slice(0,5).join(', ')}${bad.length>5?' …':''}`:'');
+  if(memOnly)msg('Die Songs konnten nicht dauerhaft gespeichert werden und sind nach dem Neuladen weg.');
+});
+$('songFind').addEventListener('input',()=>renderSongSel());
 
 loadSongs();
 requestAnimationFrame(loop);
