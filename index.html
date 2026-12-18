@@ -47,7 +47,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:16px
 #msg:empty{display:none}
 </style>
 <header>
-  <div class="brand"><h1>Vocal Studio</h1><span>Live-Tonkorrektur für Stream und Aufnahme · 1.5</span></div>
+  <div class="brand"><h1>Vocal Studio</h1><span>Live-Tonkorrektur für Stream und Aufnahme · 1.6</span></div>
   <div id="status">Aus</div>
   <button id="startBtn" class="primary">Studio starten</button>
   <button id="recBtn" disabled>● Aufnahme</button>
@@ -158,9 +158,18 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 .yt iframe{width:100%;height:100%;border:0;display:block}
 #nsPrev{width:100%;height:110px;display:block;border-radius:10px;background:rgba(0,0,0,.3)}
 .tg{display:flex;flex-direction:column;gap:10px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+.find{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:16px;color:var(--ink);min-height:44px}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
+.lrcres{display:flex;flex-direction:column;gap:6px}
+.lrcres button.lrc{display:flex;flex-direction:column;align-items:flex-start;text-align:left;font-weight:600;gap:2px}
+.lrcres button.lrc span{color:var(--mute);font-size:13px;font-weight:500}
 </style>
 <section class="card song">
-  <div class="row"><h2>Song</h2><button id="addSongBtn">+ Song hinzufügen</button></div>
+  <div class="row"><h2>Song</h2><div class="btns"><button id="importBtn">Karaoke-Dateien importieren</button><button id="addSongBtn">+ Song hinzufügen</button></div></div>
+  <input type="file" id="importFiles" accept=".kar,.mid,.midi,audio/midi" multiple hidden>
+  <p class="hint" id="importInfo">Mit „importieren“ lädst du viele .kar- oder MIDI-Dateien auf einmal – jede wird ein fertiger Song mit Begleitung, Melodie und Text.</p>
+  <input type="search" id="songFind" class="find" placeholder="Song suchen …" aria-label="Song suchen" autocomplete="off">
   <div class="songsel">
     <select id="songSel" aria-label="Song wählen"><option value="">Kein Song – freies Singen</option></select>
     <button id="delSongBtn" hidden>Löschen</button>
@@ -184,13 +193,19 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
         <div id="songSliders"></div>
       </div>
       <div class="lyrics" id="lyrics" hidden></div>
+      <button id="sLrcToggle">Liedtext mit Timing suchen</button>
+      <div id="sLrc" class="tg" hidden>
+        <div class="srow"><input type="search" id="sLrcQ" class="find" placeholder="Interpret und Titel" aria-label="Liedtext suchen" autocomplete="off"><button id="sLrcBtn">Suchen</button></div>
+        <div id="sLrcRes" class="lrcres"></div>
+      </div>
     </div>
   </div>
   <div id="addPanel" class="addp" hidden>
     <h3>Neuer Song</h3>
     <label class="f">Name<input id="nsName" type="text" placeholder="z. B. In der Vogellake 2026" autocomplete="off"></label>
     <label class="f">YouTube-Link (Karaoke-Video, optional)<input id="nsYt" type="url" inputmode="url" placeholder="https://www.youtube.com/watch?v=…" autocomplete="off"></label>
-    <p class="hint">Das Video läuft als Playback direkt in der App. Ohne Melodie-Datei korrigiert die App nach der Tonart.</p>
+    <button id="nsYtFind" type="button">Karaoke-Video auf YouTube suchen</button>
+    <p class="hint">Öffnet die YouTube-Suche in einem neuen Tab – Link des Videos kopieren und oben einfügen. Das Video läuft dann als Playback in der App. Ohne Melodie-Datei korrigiert die App nach der Tonart.</p>
     <label class="f">Melodie (optional): Karaoke-Datei (.kar), MIDI-Datei oder Gesangsspur (MP3, WAV, M4A)<input id="nsMel" type="file" accept="audio/*,.mid,.midi,.kar,audio/midi"></label>
     <p class="hint">Am besten die reine Gesangsspur nehmen, zum Beispiel den Vocals-Stem aus Suno. Aus dem fertigen Mix mit Musik lässt sich die Melodie nicht zuverlässig auslesen.</p>
     <select id="nsTrack" hidden aria-label="MIDI-Spur mit der Melodie"></select>
@@ -198,6 +213,9 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
     <p class="hint" id="nsInfo">Noch keine Melodie geladen.</p>
     <canvas id="nsPrev" aria-label="Vorschau der Melodie"></canvas>
     <label class="f">Playback / Instrumental (optional)<input id="nsBack" type="file" accept="audio/*"></label>
+    <label class="f">Liedtext mit Timing suchen (optional)</label>
+    <div class="srow"><input type="search" id="nsLrcQ" class="find" placeholder="Interpret und Titel" aria-label="Liedtext suchen" autocomplete="off"><button id="nsLrcBtn" type="button">Suchen</button></div>
+    <div id="nsLrcRes" class="lrcres"></div>
     <label class="f">Songtext (optional)<textarea id="nsLyrics" rows="5" placeholder="Text zum Mitlesen beim Singen"></textarea></label>
     <div class="row"><button id="nsSave" class="primary" disabled>Song speichern</button><button id="nsCancel">Abbrechen</button></div>
   </div>
@@ -234,8 +252,8 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 </div>
 </main>
 
-<script src="pitchcore.js?v=1.5"></script>
+<script src="pitchcore.js?v=1.6"></script>
 
-<script src="app.js?v=1.5"></script>
+<script src="app.js?v=1.6"></script>
 </body>
 </html>
