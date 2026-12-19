@@ -31,7 +31,7 @@ const PRE={
 const KEY_STORE='vocalstudio.v1';
 const FMIN={low:75,mid:105,high:150};
 const heardOff=()=>((S.syncOff||0)+(S.btComp||0))/1000;
-let S={key:2,scale:'Dur',chan:'0',monOn:true,strOn:false,corrOn:true,inDev:'',monDev:'',strDev:'',preset:'Deutschpop',song:'',melOn:true,guideOn:false,backOut:true,range:'mid',monSrc:'corr',speaker:false,tabCap:true,btComp:0};
+let S={key:2,scale:'Dur',chan:'0',monOn:true,strOn:false,corrOn:true,inDev:'',monDev:'',strDev:'',preset:'Deutschpop',song:'',melOn:true,guideOn:false,backOut:true,range:'mid',monSrc:'corr',speaker:false,tabCap:true,btComp:0,fbOn:true};
 SL.forEach(s=>S[s.id]=s.d);
 try{const j=JSON.parse(localStorage.getItem(KEY_STORE)||'null');if(j)S=Object.assign(S,j);}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY_STORE,JSON.stringify(S));}catch(e){}};
@@ -77,7 +77,7 @@ function paintAll(){
   SL.forEach(paintSlider);
   $('key').value=S.key;$('scale').value=S.scale;$('chan').value=S.chan;$('range').value=S.range;$('monSrc').value=S.monSrc;
   $('monOn').checked=S.monOn;$('strOn').checked=S.strOn;$('corrOn').checked=S.corrOn;
-  $('speaker').checked=!!S.speaker;$('tabCap').checked=!!S.tabCap;$('melOn').checked=S.melOn;$('guideOn').checked=S.guideOn;$('backOut').checked=S.backOut;
+  $('speaker').checked=!!S.speaker;$('fbOn').checked=S.fbOn!==false;$('tabCap').checked=!!S.tabCap;$('melOn').checked=S.melOn;$('guideOn').checked=S.guideOn;$('backOut').checked=S.backOut;
   document.querySelectorAll('#presets button').forEach(b=>b.classList.toggle('on',b.dataset.p===S.preset));
 }
 paintAll();
@@ -189,11 +189,18 @@ registerProcessor('vocal-proc',VocalProc);`;
   N.anIn=ctx.createAnalyser();N.anIn.fftSize=1024;
   N.anOut=ctx.createAnalyser();N.anOut.fftSize=1024;
   N.mon=ctx.createGain();
-  N.monDry=ctx.createGain();N.monDry.gain.value=0;N.inG.connect(N.monDry);N.monDry.connect(ctx.destination);
+  // Rückkopplungs-Schutz: 8 schmale Kerbfilter direkt hinter dem Mikrofon
+  N.fbIn=ctx.createGain();N.inG.connect(N.fbIn);
+  N.fbF=[];let fbLast=N.fbIn;
+  for(let i=0;i<8;i++){const f=ctx.createBiquadFilter();f.type='peaking';f.frequency.value=1000;f.Q.value=30;f.gain.value=0;fbLast.connect(f);fbLast=f;N.fbF.push({f:f,on:false,hz:0,t:0});}
+  N.fbOut=fbLast;
+  N.fbAn=ctx.createAnalyser();N.fbAn.fftSize=4096;N.fbAn.smoothingTimeConstant=0;N.fbOut.connect(N.fbAn);
+  fb.cand=-1;fb.cnt=0;fb.hits=[];
+  N.monDry=ctx.createGain();N.monDry.gain.value=0;N.fbOut.connect(N.monDry);N.monDry.connect(ctx.destination);
   N.dest=ctx.createMediaStreamDestination();
 
-  N.inG.connect(N.anIn);
-  N.inG.connect(N.proc);
+  N.fbOut.connect(N.anIn);
+  N.fbOut.connect(N.proc);
   N.proc.connect(N.hp);N.hp.connect(N.warm);N.warm.connect(N.pres);
   N.pres.connect(N.dry);N.pres.connect(N.shaper);N.shaper.connect(N.wetS);
   N.dry.connect(N.sum);N.wetS.connect(N.sum);
@@ -1113,6 +1120,54 @@ function btFinish(){
   S.btComp=v;paintBt();save();showLatency();sendSong();
   $('btInfo').textContent=`Gemessen: etwa ${v} ms. Eingestellt – du kannst den Wert mit dem Regler noch anpassen.`;
 }
+
+/* ---------- Rückkopplungs-Schutz ---------- */
+const fb={cand:-1,cnt:0,hits:[],buf:null,duck:0};
+function fbReset(){if(!N.fbF)return;for(const x of N.fbF){x.on=false;x.hz=0;x.f.gain.setTargetAtTime(0,ctx.currentTime,0.05);}fbInfo();}
+function fbInfo(){
+  const n=N.fbF?N.fbF.filter(x=>x.on).length:0;
+  $('fbInfo').innerHTML=S.fbOn===false?'Aus – Pfeifen wird nicht automatisch unterdrückt.':n?`${n} Pfeif-Frequenz${n===1?'':'en'} herausgefiltert (${N.fbF.filter(x=>x.on).map(x=>Math.round(x.hz)+' Hz').join(', ')}). <button id="fbReset" type="button">Zurücksetzen</button>`:'Aktiv – erkennt Pfeifen und filtert genau diese Frequenz heraus.';
+  const b=$('fbReset');if(b)b.addEventListener('click',fbReset);
+}
+function fbTick(){
+  if(!ctx||!N.fbAn||S.fbOn===false)return;
+  const an=N.fbAn,n=an.frequencyBinCount,sr=ctx.sampleRate;
+  if(!fb.buf||fb.buf.length!==n)fb.buf=new Float32Array(n);
+  const d=fb.buf;an.getFloatFrequencyData(d);
+  const hz=sr/an.fftSize,lo=Math.ceil(120/hz),hi=Math.min(n-2,Math.floor(9000/hz));
+  let mx=-200,mi=-1,sum=0,cnt=0;
+  for(let i=lo;i<=hi;i++){const v=d[i];if(v>mx){mx=v;mi=i;}sum+=v;cnt++;}
+  const avg=sum/cnt;
+  let tonal=false;
+  if(mi>0&&mx>-45&&mx-avg>32){
+    // Reiner Ton? Stimme hat starke Obertöne bzw. Grundton darunter
+    const lvl=k=>{let m=-200;for(let j=Math.round(k)-2;j<=Math.round(k)+2;j++)if(j>0&&j<n&&d[j]>m)m=d[j];return m;};
+    const h2=lvl(mi*2),h3=lvl(mi*3),sub=lvl(mi/2),sub3=lvl(mi/3);
+    tonal=h2<mx-28&&h3<mx-30&&sub<mx-28&&sub3<mx-30;
+  }
+  if(tonal&&Math.abs(mi-fb.cand)<=1)fb.cnt++;else{fb.cand=tonal?mi:-1;fb.cnt=tonal?1:0;}
+  if(fb.cnt>=5){
+    const a=d[mi-1],b=d[mi],c=d[mi+1],den=a-2*b+c,off=den?0.5*(a-c)/den:0,f=(mi+off)*hz;
+    let slot=N.fbF.find(x=>x.on&&Math.abs(x.hz-f)<f*0.03);
+    if(slot){slot.f.gain.setTargetAtTime(Math.max(-40,slot.f.gain.value-6),ctx.currentTime,0.01);}
+    else{
+      slot=N.fbF.find(x=>!x.on)||N.fbF.reduce((o,x)=>x.t<o.t?x:o);
+      slot.on=true;slot.hz=f;slot.f.frequency.setValueAtTime(f,ctx.currentTime);slot.f.gain.setTargetAtTime(-24,ctx.currentTime,0.01);
+    }
+    slot.t=performance.now();fb.cand=-1;fb.cnt=0;
+    const now=performance.now();fb.hits=fb.hits.filter(t=>now-t<3000);fb.hits.push(now);
+    if(fb.hits.length>=3&&N.mon){
+      // Notbremse: Mithören kurz deutlich leiser
+      fb.duck=now+4000;N.mon.gain.setTargetAtTime(0.25*(S.monOn&&S.monSrc!=='dry'?1:0),ctx.currentTime,0.02);N.monDry.gain.setTargetAtTime(0.25*(S.monOn&&S.monSrc==='dry'?1:0),ctx.currentTime,0.02);
+      msg('Starke Rückkopplung erkannt – Mithören kurz leiser gestellt. Tipp: Lautsprecher weiter weg vom Mikrofon oder Kopfhörer nutzen.');
+    }
+    fbInfo();
+  }
+  if(fb.duck&&performance.now()>fb.duck){fb.duck=0;apply();}
+}
+setInterval(fbTick,50);
+$('fbOn').addEventListener('change',e=>{S.fbOn=e.target.checked;save();if(!S.fbOn)fbReset();fbInfo();});
+fbInfo();
 
 loadSongs();
 requestAnimationFrame(loop);
