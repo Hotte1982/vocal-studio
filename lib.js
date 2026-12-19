@@ -1,5 +1,48 @@
 // Vocal Studio – Hilfsfunktionen: MIDI/Karaoke lesen, Liedtexte, WAV/MP3
+const PMIN=[6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+const PMAJ=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
 let lameP=null;
+function curve(k){const n=2048,c=new Float32Array(n),t=Math.tanh(k);for(let i=0;i<n;i++){const x=i/(n-1)*2-1;c[i]=Math.tanh(k*x)/t;}return c;}
+function pearson(a,b){const n=12,ma=a.reduce((x,y)=>x+y)/n,mb=b.reduce((x,y)=>x+y)/n;let s=0,sa=0,sb=0;for(let i=0;i<n;i++){const x=a[i]-ma,y=b[i]-mb;s+=x*y;sa+=x*x;sb+=y*y;}return s/Math.sqrt(sa*sb||1);}
+function bestKey(h){
+  let best={r:-2,k:0,s:'Dur'};
+  for(let r=0;r<12;r++){
+    const rot=p=>p.map((_,i)=>p[(i-r+12)%12]);
+    const a=pearson(h,rot(PMAJ)),b=pearson(h,rot(PMIN));
+    if(a>best.r)best={r:a,k:r,s:'Dur'};
+    if(b>best.r)best={r:b,k:r,s:'Moll'};
+  }
+  return best;
+}
+function ytId(u){
+  u=(u||'').trim();
+  const m=u.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/);
+  if(m)return m[1];
+  return /^[\w-]{11}$/.test(u)?u:null;
+}
+function melAtMain(a,p){
+  let lo=0,hi=a.length-1,i=-1;
+  while(lo<=hi){const m=(lo+hi)>>1;if(a[m].s<=p){i=m;lo=m+1;}else hi=m-1;}
+  return i>=0&&p<a[i].e?a[i].m:null;
+}
+async function extractMelody(buf,prog){
+  const sr=buf.sampleRate,n=buf.length,ch=buf.numberOfChannels,mono=new Float32Array(n);
+  for(let c=0;c<ch;c++){const d=buf.getChannelData(c);for(let i=0;i<n;i++)mono[i]+=d[i]/ch;}
+  let pk=0;for(let i=0;i<n;i++){const a=Math.abs(mono[i]);if(a>pk)pk=a;}
+  if(pk>0){const k=0.5/pk;for(let i=0;i<n;i++)mono[i]*=k;}
+  const core=new PitchCore(sr);core.track=[];core.hop=Math.round(core.dsr*0.012);
+  const B=8192;
+  for(let i=0,b=0;i<n;i+=B,b++){
+    core.analyze(mono.subarray(i,Math.min(n,i+B)));
+    if(b%30===0){prog(i/n);await new Promise(r=>setTimeout(r,0));}
+  }
+  return segment(core.track);
+}
+function keyOfNotes(ns){
+  const h=new Array(12).fill(0);
+  for(const n of ns)h[((n.m%12)+12)%12]+=n.e-n.s;
+  return bestKey(h);
+}
 function parseMidi(ab){
   const d=new DataView(ab);let p=0;
   const str=n=>{let s='';for(let i=0;i<n;i++)s+=String.fromCharCode(d.getUint8(p++));return s;};
