@@ -30,7 +30,8 @@ const PRE={
 };
 const KEY_STORE='vocalstudio.v1';
 const FMIN={low:75,mid:105,high:150};
-let S={key:2,scale:'Dur',chan:'0',monOn:true,strOn:false,corrOn:true,inDev:'',monDev:'',strDev:'',preset:'Deutschpop',song:'',melOn:true,guideOn:false,backOut:true,range:'mid',monSrc:'corr',speaker:false,tabCap:true};
+const heardOff=()=>((S.syncOff||0)+(S.btComp||0))/1000;
+let S={key:2,scale:'Dur',chan:'0',monOn:true,strOn:false,corrOn:true,inDev:'',monDev:'',strDev:'',preset:'Deutschpop',song:'',melOn:true,guideOn:false,backOut:true,range:'mid',monSrc:'corr',speaker:false,tabCap:true,btComp:0};
 SL.forEach(s=>S[s.id]=s.d);
 try{const j=JSON.parse(localStorage.getItem(KEY_STORE)||'null');if(j)S=Object.assign(S,j);}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY_STORE,JSON.stringify(S));}catch(e){}};
@@ -295,7 +296,7 @@ function showLatency(){
   if(!ctx)return;
   const io=((ctx.baseLatency||0)+(ctx.outputLatency||0))*1000+(isIOS?10:6);
   $('lat').textContent=`Mithören korrigiert ca. ${Math.round(io+engineMs())} ms · direkt ca. ${Math.round(io)} ms · ${ctx.sampleRate/1000} kHz`+(N.fallback?' · Kompatibilitätsmodus':'');
-  if(N.backDel)N.backDel.delayTime.value=engineMs()/1000;
+  if(N.backDel)N.backDel.delayTime.value=Math.min(0.99,(engineMs()+(S.btComp||0))/1000);
 }
 function stop(){
   if(rec)finishRec();
@@ -343,7 +344,8 @@ $('recBtn').addEventListener('click',async()=>{
     for(let c=0;c<e.outputBuffer.numberOfChannels;c++)e.outputBuffer.getChannelData(c).fill(0);
   };
   if(tab){
-    tab.src.connect(sp);
+    tab.del=ctx.createDelay(1);tab.del.delayTime.value=Math.min(0.99,(engineMs()+(S.btComp||0))/1000);
+    tab.src.connect(tab.del);tab.del.connect(sp);
     if(S.monOn){
       // Der Tab-Ton enthält schon, was du hörst: YouTube + deine korrigierte Stimme
       if(S.monSrc==='dry'){rec.prevMon='dry';S.monSrc='corr';$('monSrc').value='corr';apply();}
@@ -362,7 +364,7 @@ $('recBtn').addEventListener('click',async()=>{
 function finishRec(){
   const r=rec;rec=null;if(!r)return;
   try{N.recBus&&N.recBus.disconnect(r.sp);}catch(e){}
-  try{if(r.tab){r.tab.src.disconnect();r.tab.ds.getTracks().forEach(t=>t.stop());}}catch(e){}
+  try{if(r.tab){r.tab.src.disconnect();if(r.tab.del)r.tab.del.disconnect();r.tab.ds.getTracks().forEach(t=>t.stop());}}catch(e){}
   try{r.sp.disconnect();r.mute.disconnect();}catch(e){}
   if(r.prevMon){S.monSrc=r.prevMon;$('monSrc').value=r.prevMon;apply();}
   $('recBtn').classList.remove('on');$('recBtn').textContent='● Aufnahme';
@@ -445,7 +447,7 @@ function draw(){
   if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);}
   g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,w,h);
   const s=curSong(),now=performance.now(),span=6000,nowX=s?w*0.6:w,k=(nowX-40)/span,x=t=>nowX+(t-now)*k;
-  const p0=s?songPos()-S.syncOff/1000:0,perf=p=>now+(p-p0)*1000;
+  const p0=s?songPos()-heardOff():0,perf=p=>now+(p-p0)*1000;
   const vs=pts.filter(p=>!isNaN(p.raw)).slice(-60);
   let vis=[];
   if(s){const a=p0-span/1000,b=p0+(w-nowX)/k/1000;vis=s.notes.filter(n=>n.e>a&&n.s<b);}
@@ -592,11 +594,11 @@ function routeBack(){
   if(!N.backG)return;
   try{N.backG.disconnect();N.backDel.disconnect();}catch(e){}
   N.backG.connect(ctx.destination);
-  N.backDel.delayTime.value=engineMs()/1000;
+  N.backDel.delayTime.value=Math.min(0.99,(engineMs()+(S.btComp||0))/1000);
   if(S.backOut){N.backG.connect(N.backDel);N.backDel.connect(N.mixC);}
 }
 function sendSong(){
-  const s=curSong(),d={melOn:!!(s&&S.melOn),songStart:play.on&&ctx&&!yt.buf?ctx.currentTime-songPos():-1,syncOff:S.syncOff/1000};
+  const s=curSong(),d={melOn:!!(s&&S.melOn),songStart:play.on&&ctx&&!yt.buf?ctx.currentTime-songPos():-1,syncOff:heardOff()};
   if(s&&melSent!==s.id){d.mel=s.notes;melSent=s.id;}
   if(!s&&melSent){d.mel=null;melSent=null;}
   send(d);
@@ -913,7 +915,7 @@ function karaoke(){
   const s=curSong(),box=$('kara');
   if(!s||!s.lyr){if(!box.hidden)box.hidden=true;return;}
   box.hidden=false;
-  const p=songPos()-S.syncOff/1000+0.05,L=s.lyr;
+  const p=songPos()-heardOff()+0.05,L=s.lyr;
   let li=-1;for(let i=0;i<L.length;i++){if(L[i].t<=p+0.6)li=i;else break;}
   const cur=L[Math.max(0,li)],nxt=L[Math.max(0,li)+1];
   let si=0;if(li>=0)for(const x of cur.s){if(x.t<=p)si++;}
@@ -1074,6 +1076,43 @@ $('keepSong').addEventListener('click',async()=>{
   $('libInfo').textContent=`„${s.name}“ ist jetzt in deinen Songs gespeichert.`;
 });
 $('libRepo').textContent=`github.com/${LIB.owner}/${LIB.repo} → Ordner „songs“`;
+
+/* ---------- Bluetooth-/Lautsprecher-Verzögerung ---------- */
+function paintBt(){const el=$('btComp'),v=S.btComp||0;el.value=v;el.style.setProperty('--p',(v/5)+'%');$('v_btComp').textContent=v?v+' ms':'aus';}
+paintBt();
+$('btComp').addEventListener('input',e=>{S.btComp=+e.target.value;paintBt();save();showLatency();sendSong();});
+let btm=null;
+$('btMeasure').addEventListener('click',()=>{
+  const AC=window.AudioContext||window.webkitAudioContext;
+  const c=ctx||new AC();c.resume&&c.resume();
+  const t0=c.currentTime+1.0,per=0.6,n=12,p0=performance.now(),c0=c.currentTime;
+  for(let i=0;i<n;i++){
+    const o=c.createOscillator(),g=c.createGain(),t=t0+i*per;
+    o.frequency.value=i%4===0?1500:1000;g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(0.6,t+0.003);g.gain.exponentialRampToValueAtTime(0.001,t+0.06);
+    o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+0.08);
+  }
+  btm={c:c,own:c!==ctx,taps:[],clicks:[...Array(n)].map((_,i)=>p0+(t0-c0+i*per)*1000),end:p0+(t0-c0+n*per+1)*1000};
+  $('btPanel').hidden=false;$('btInfo').textContent='Gleich geht es los …';
+  setTimeout(btFinish,(t0-c0+n*per+1.2)*1000);
+});
+$('btTap').addEventListener('pointerdown',e=>{
+  e.preventDefault();if(!btm)return;
+  btm.taps.push(performance.now());$('btInfo').textContent=btm.taps.length+' getippt';
+});
+function btFinish(){
+  const m=btm;btm=null;if(!m)return;
+  if(m.own)try{m.c.close();}catch(e){}
+  const d=[];
+  for(const t of m.taps){
+    let best=null;for(const c of m.clicks){const x=t-c;if(x>=-100&&x<500)best=x;}
+    if(best!==null)d.push(best);
+  }
+  if(d.length<6){$('btInfo').textContent='Zu wenige Tipper erkannt – bitte nochmal messen.';return;}
+  d.sort((a,b)=>a-b);
+  const med=d[d.length>>1],v=Math.max(0,Math.min(500,Math.round(med/10)*10));
+  S.btComp=v;paintBt();save();showLatency();sendSong();
+  $('btInfo').textContent=`Gemessen: etwa ${v} ms. Eingestellt – du kannst den Wert mit dem Regler noch anpassen.`;
+}
 
 loadSongs();
 requestAnimationFrame(loop);
