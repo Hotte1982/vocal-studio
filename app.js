@@ -110,7 +110,7 @@ function setStatus(t,c){const s=$('status');s.textContent=t;s.className=c||'';}
 /* ---------- Audio ---------- */
 const dbToGain=x=>Math.pow(10,x/20);
 function allowedArr(){const a=new Array(12).fill(false);SCALES[S.scale].forEach(i=>a[(i+S.key)%12]=true);return a;}
-function curve(k){const n=2048,c=new Float32Array(n),t=Math.tanh(k);for(let i=0;i<n;i++){const x=i/(n-1)*2-1;c[i]=Math.tanh(k*x)/t;}return c;}
+
 function makeIR(sec){
   const sr=ctx.sampleRate,len=Math.floor(sr*sec),pre=Math.floor(sr*0.018),b=ctx.createBuffer(2,len,sr);
   for(let c=0;c<2;c++){const d=b.getChannelData(c);for(let i=pre;i<len;i++){const t=(i-pre)/sr;d[i]=(Math.random()*2-1)*Math.exp(-t*3.2)*Math.pow(1-i/len,1.5)*0.5;}}
@@ -405,19 +405,8 @@ function addTake(blob,sec,type,peak,raw){
 }
 
 /* ---------- Tonart erkennen ---------- */
-const PMAJ=[6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
-const PMIN=[6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
-function pearson(a,b){const n=12,ma=a.reduce((x,y)=>x+y)/n,mb=b.reduce((x,y)=>x+y)/n;let s=0,sa=0,sb=0;for(let i=0;i<n;i++){const x=a[i]-ma,y=b[i]-mb;s+=x*y;sa+=x*x;sb+=y*y;}return s/Math.sqrt(sa*sb||1);}
-function bestKey(h){
-  let best={r:-2,k:0,s:'Dur'};
-  for(let r=0;r<12;r++){
-    const rot=p=>p.map((_,i)=>p[(i-r+12)%12]);
-    const a=pearson(h,rot(PMAJ)),b=pearson(h,rot(PMIN));
-    if(a>best.r)best={r:a,k:r,s:'Dur'};
-    if(b>best.r)best={r:b,k:r,s:'Moll'};
-  }
-  return best;
-}
+
+
 $('detectBtn').addEventListener('click',()=>{
   if(kd){finishKD();return;}
   if(!ctx){$('keyInfo').textContent='Erst das Studio starten, dann zur Musik singen.';return;}
@@ -539,12 +528,7 @@ const songPos=()=>{const s=curSong();if(s&&s.yt)return ytTime();return play.on&&
 const songDurNow=s=>{if(s.yt&&yt.ready){const d=yt.player.getDuration();if(d>0)return d;}return s.dur||1;};
 /* ---------- YouTube ---------- */
 const yt={api:null,player:null,ready:false,vid:null,base:0,perf:0,raw:-1,lastSync:0,buf:false};
-function ytId(u){
-  u=(u||'').trim();
-  const m=u.match(/(?:youtu\.be\/|[?&]v=|\/shorts\/|\/embed\/|\/live\/)([\w-]{11})/);
-  if(m)return m[1];
-  return /^[\w-]{11}$/.test(u)?u:null;
-}
+
 function ytApi(){
   if(yt.api)return yt.api;
   yt.api=new Promise((res,rej)=>{
@@ -592,11 +576,7 @@ function ytTime(){
   if(t!==yt.raw){yt.raw=t;yt.base=t;yt.perf=n;}
   return play.on&&!yt.buf?yt.base+(n-yt.perf)/1000:t;
 }
-function melAtMain(a,p){
-  let lo=0,hi=a.length-1,i=-1;
-  while(lo<=hi){const m=(lo+hi)>>1;if(a[m].s<=p){i=m;lo=m+1;}else hi=m-1;}
-  return i>=0&&p<a[i].e?a[i].m:null;
-}
+
 function routeBack(){
   if(!N.backG)return;
   try{N.backG.disconnect();N.backDel.disconnect();}catch(e){}
@@ -705,19 +685,7 @@ async function loadSongs(){
 }
 
 // Melodie aus einer Gesangsspur auslesen
-async function extractMelody(buf,prog){
-  const sr=buf.sampleRate,n=buf.length,ch=buf.numberOfChannels,mono=new Float32Array(n);
-  for(let c=0;c<ch;c++){const d=buf.getChannelData(c);for(let i=0;i<n;i++)mono[i]+=d[i]/ch;}
-  let pk=0;for(let i=0;i<n;i++){const a=Math.abs(mono[i]);if(a>pk)pk=a;}
-  if(pk>0){const k=0.5/pk;for(let i=0;i<n;i++)mono[i]*=k;}
-  const core=new PitchCore(sr);core.track=[];core.hop=Math.round(core.dsr*0.012);
-  const B=8192;
-  for(let i=0,b=0;i<n;i+=B,b++){
-    core.analyze(mono.subarray(i,Math.min(n,i+B)));
-    if(b%30===0){prog(i/n);await new Promise(r=>setTimeout(r,0));}
-  }
-  return segment(core.track);
-}
+
 
 
 // MIDI-/Karaoke-Leser (.mid, .kar): alle Spuren, Instrumente, Liedtext mit Timing
@@ -727,11 +695,7 @@ async function extractMelody(buf,prog){
 // Melodie-Spur finden: passt am besten zum Liedtext, sonst Name, sonst die meisten Noten
 
 
-function keyOfNotes(ns){
-  const h=new Array(12).fill(0);
-  for(const n of ns)h[((n.m%12)+12)%12]+=n.e-n.s;
-  return bestKey(h);
-}
+
 function drawPrev(){
   const c=$('nsPrev'),x2=c.getContext('2d'),dpr=window.devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
   c.width=Math.round(w*dpr);c.height=Math.round(h*dpr);x2.setTransform(dpr,0,0,dpr,0,0);x2.clearRect(0,0,w,h);
@@ -1168,6 +1132,25 @@ function fbTick(){
 setInterval(fbTick,50);
 $('fbOn').addEventListener('change',e=>{S.fbOn=e.target.checked;save();if(!S.fbOn)fbReset();fbInfo();});
 fbInfo();
+
+/* ---------- Party-Modus ---------- */
+const PARTY_KEYS=['speaker','fbOn','gate','range','monSrc','monOn','preset','strength','speed','warmth','rough','presence','comp','reverb'];
+function partyUI(){$('partyBtn').classList.toggle('on',!!S.party);$('partyBtn').textContent=S.party?'Party-Modus an':'Party-Modus';}
+$('partyBtn').addEventListener('click',async()=>{
+  if(!S.party){
+    S.partyPrev={};PARTY_KEYS.forEach(k=>S.partyPrev[k]=S[k]);
+    Object.assign(S,PRE['Karaoke'],{preset:'Karaoke',speaker:true,fbOn:true,gate:-45,range:'high',monSrc:'corr',monOn:true});
+    S.party=true;
+  }else{
+    if(S.partyPrev)Object.assign(S,S.partyPrev);
+    S.party=false;delete S.partyPrev;
+  }
+  save();paintAll();fbInfo();partyUI();
+  if(ctx)stop();
+  await start();
+  if(ctx)msg(S.party?'Party-Modus an: Echo-Unterdrückung, Rückkopplungs-Schutz, Rauschsperre −45 dB, schnellste Einstellung und Karaoke-Korrektur (100 %). Mikro nah an den Mund, Box vor dir.':'Party-Modus aus – deine vorherigen Einstellungen sind zurück.');
+});
+partyUI();
 
 loadSongs();
 requestAnimationFrame(loop);
