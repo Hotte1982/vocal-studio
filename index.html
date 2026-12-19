@@ -47,7 +47,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:16px
 #msg:empty{display:none}
 </style>
 <header>
-  <div class="brand"><h1>Vocal Studio</h1><span>Live-Tonkorrektur für Stream und Aufnahme · 1.8</span></div>
+  <div class="brand"><h1>Vocal Studio</h1><span>Live-Tonkorrektur für Stream und Aufnahme · 1.9</span></div>
   <div id="status">Aus</div>
   <button id="startBtn" class="primary">Studio starten</button>
   <button id="recBtn" disabled>● Aufnahme</button>
@@ -97,6 +97,14 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
   <select id="monDev" class="pc" aria-label="Kopfhörer-Ausgang"><option value="">Standard-Ausgabe</option></select>
   <div class="row"><span>Ohne Kopfhörer (Lautsprecher)</span><input type="checkbox" class="sw" id="speaker" aria-label="Ohne Kopfhörer über Lautsprecher"></div>
   <p class="hint">Schaltet die Echo-Unterdrückung ein, damit es über den Lautsprecher nicht pfeift. Die Stimme klingt dann etwas dumpfer – mit Kopfhörern klingt es besser.</p>
+  <div class="sl"><div class="slh"><label for="btComp">Verzögerung Lautsprecher/Bluetooth</label><b id="v_btComp"></b></div><input type="range" id="btComp" min="0" max="500" step="10"></div>
+  <button id="btMeasure">Verzögerung automatisch messen</button>
+  <div id="btPanel" class="addp" hidden>
+    <p>Die App spielt gleich zwölf Klicks über deinen Lautsprecher. Tipp bei jedem Klick, den du <b>hörst</b>, auf den großen Knopf – möglichst genau im Takt.</p>
+    <button id="btTap" class="primary" style="min-height:96px;font-size:22px">Tippen</button>
+    <p class="hint" id="btInfo"></p>
+  </div>
+  <p class="hint">Gleicht aus, dass du die Musik über Bluetooth später hörst: Liedtext, Melodie-Führung und Aufnahme passen dann wieder zusammen. Deine Stimme in der Box kann die App nicht schneller machen.</p>
   <label class="f">Was du hörst<select id="monSrc">
     <option value="corr">Korrigierte Stimme</option>
     <option value="dry">Direkte Stimme (weniger Verzögerung)</option>
@@ -267,9 +275,9 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 </div>
 </main>
 
-<script src="pitchcore.js?v=1.8"></script>
-<script src="lib.js?v=1.8"></script>
+<script src="pitchcore.js?v=1.9"></script>
+<script src="lib.js?v=1.9"></script>
 
-<script src="app.js?v=1.8"></script>
+<script src="app.js?v=1.9"></script>
 </body>
 </html>
