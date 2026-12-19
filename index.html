@@ -47,7 +47,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;padding:16px
 #msg:empty{display:none}
 </style>
 <header>
-  <div class="brand"><h1>Vocal Studio</h1><span>Live-Tonkorrektur für Stream und Aufnahme · 1.7</span></div>
+  <div class="brand"><h1>Vocal Studio</h1><span>Live-Tonkorrektur für Stream und Aufnahme · 1.8</span></div>
   <div id="status">Aus</div>
   <button id="startBtn" class="primary">Studio starten</button>
   <button id="recBtn" disabled>● Aufnahme</button>
@@ -198,6 +198,8 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
           <div class="row"><span>Melodie-Führung</span><input type="checkbox" class="sw" id="melOn" aria-label="Korrektur folgt der Song-Melodie"></div>
           <div class="row"><span>Führungston im Kopfhörer</span><input type="checkbox" class="sw" id="guideOn" aria-label="Führungston"></div>
           <div class="row"><span>Playback in Aufnahme/Stream</span><input type="checkbox" class="sw" id="backOut" aria-label="Playback in Aufnahme und Stream"></div>
+          <div class="row" id="tabCapRow" hidden><span>YouTube-Ton mit aufnehmen (Chrome am PC)</span><input type="checkbox" class="sw" id="tabCap" aria-label="YouTube-Ton mit aufnehmen"></div>
+          <p class="hint" id="tabCapHint" hidden>Beim Start der Aufnahme fragt Chrome nach einer Freigabe: „Diesen Tab“ wählen und „Tab-Audio teilen“ anhaken.</p>
         </div>
         <div id="songSliders"></div>
       </div>
@@ -265,8 +267,9 @@ input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;bac
 </div>
 </main>
 
-<script src="pitchcore.js?v=1.7"></script>
+<script src="pitchcore.js?v=1.8"></script>
+<script src="lib.js?v=1.8"></script>
 
-<script src="app.js?v=1.7"></script>
+<script src="app.js?v=1.8"></script>
 </body>
 </html>
