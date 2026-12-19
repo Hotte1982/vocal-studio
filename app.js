@@ -306,6 +306,7 @@ function showLatency(){
   if(N.backDel)N.backDel.delayTime.value=Math.min(0.99,(engineMs()+(S.btComp||0))/1000);
 }
 function stop(){
+  if(recAsk){recAsk.skip=true;recAsk=null;}
   if(rec)finishRec();
   if(play.on)pauseSong();
   back.src=null;melSent=null;
@@ -316,29 +317,43 @@ function stop(){
   try{if(navigator.audioSession)navigator.audioSession.type='auto';}catch(e){}
   setStatus('Aus');
   $('startBtn').textContent='Studio starten';$('startBtn').classList.remove('stop');
-  $('recBtn').disabled=true;
+  $('recBtn').disabled=true;$('recBtn').textContent='● Aufnahme';
 }
 $('startBtn').addEventListener('click',start);
 if(navigator.mediaDevices)navigator.mediaDevices.addEventListener('devicechange',()=>{if(ctx)listDevices();});
 
 /* ---------- Aufnahme ---------- */
 const canTabCap=!!(navigator.mediaDevices&&navigator.mediaDevices.getDisplayMedia)&&!isIOS&&!/Android|Mobi/i.test(navigator.userAgent);
+let recAsk=null;
 $('recBtn').addEventListener('click',async()=>{
   if(rec){finishRec();return;}
-  if(!ctx||$('recBtn').disabled)return;
+  if(!ctx)return;
+  // Wartet Chrome noch auf die Freigabe? Zweiter Klick = ohne YouTube-Ton sofort aufnehmen
+  if(recAsk){recAsk.skip=true;recAsk=null;startRec(null);msg('Aufnahme läuft – nur deine Stimme, ohne YouTube-Ton.');return;}
   const s=curSong();
-  let tab=null;
   // Chrome am PC: Ton dieses Tabs (YouTube) mitschneiden
   if(S.tabCap&&canTabCap&&s&&s.yt){
-    $('recBtn').disabled=true;
+    const ask={skip:false};recAsk=ask;
+    $('recBtn').textContent='Warte auf Freigabe …';
+    msg('Chrome fragt jetzt nach einer Freigabe (oben im Fenster): „Diesen Tab“ wählen, „Tab-Audio teilen“ anhaken und auf „Teilen“ klicken. Ohne YouTube-Ton aufnehmen: nochmal auf den Aufnahme-Knopf drücken.');
+    let tab=null;
     try{
       const ds=await navigator.mediaDevices.getDisplayMedia({video:true,audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},preferCurrentTab:true,selfBrowserSurface:'include',systemAudio:'exclude',surfaceSwitching:'exclude'});
-      if(!ds.getAudioTracks().length){ds.getTracks().forEach(t=>t.stop());msg('Beim Teilen fehlte der Ton. Bitte „Diesen Tab“ wählen und „Tab-Audio teilen“ anhaken. Jetzt wird nur deine Stimme aufgenommen.');}
+      if(ask.skip||!ctx){ds.getTracks().forEach(t=>t.stop());return;}
+      if(!ds.getAudioTracks().length){ds.getTracks().forEach(t=>t.stop());msg('Beim Teilen fehlte der Ton („Tab-Audio teilen“ war nicht angehakt). Jetzt wird nur deine Stimme aufgenommen.');}
       else tab={ds:ds,src:ctx.createMediaStreamSource(ds)};
-    }catch(e){msg('Ohne Freigabe kann der YouTube-Ton nicht mit aufgenommen werden – jetzt wird nur deine Stimme aufgenommen.');}
-    $('recBtn').disabled=false;
-    if(!ctx)return;
+    }catch(e){
+      if(ask.skip||!ctx)return;
+      msg('Keine Freigabe – jetzt wird nur deine Stimme aufgenommen. (Den YouTube-Ton kannst du unter „Song“ auch ausschalten.)');
+    }
+    recAsk=null;
+    startRec(tab);
+    return;
   }
+  startRec(null);
+});
+function startRec(tab){
+  if(!ctx||rec)return;
   // Eigene WAV-Aufnahme: zuverlässiger als MediaRecorder (Safari nimmt dort teils Stille auf)
   const sp=ctx.createScriptProcessor(4096,2,2),mute=ctx.createGain();mute.gain.value=0;
   rec={sp:sp,mute:mute,L:[],R:[],peak:0,len:0,sr:ctx.sampleRate,tab:tab,prevMon:null};
@@ -367,7 +382,7 @@ $('recBtn').addEventListener('click',async()=>{
   sp.connect(mute);mute.connect(ctx.destination);
   recStart=performance.now();
   $('recBtn').classList.add('on');$('recBtn').textContent='■ Stopp';
-});
+}
 function finishRec(){
   const r=rec;rec=null;if(!r)return;
   try{N.recBus&&N.recBus.disconnect(r.sp);}catch(e){}
